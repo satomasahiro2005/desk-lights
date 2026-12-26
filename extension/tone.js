@@ -23,7 +23,10 @@
     const floor = boost * 0.24 * Math.min(1, Math.max(0, (lo - 0.15) / 0.45)), knee = floor + 0.22;
     const out = [];
     for (const [L0, a0, b0] of p) {
-      let L = top - (hi - L0) * gain; if (floor > 0 && L < knee) L = floor + 0.22 * Math.exp((L - knee) / 0.22); L = Math.min(1, Math.max(0, L)); let a = a0 * color, b = b0 * color, c = rgb(L, a, b);
+      let L = top - (hi - L0) * gain; if (floor > 0 && L < knee) L = floor + 0.22 * Math.exp((L - knee) / 0.22); L = Math.min(1, Math.max(0, L));
+      // 濃い色は、白くなるまで明るくしない
+      if (L > L0 && !inside(rgb(L, a0, b0))) { let x = L0, y = L; for (let i = 0; i < 8; i++) { const m = (x + y) / 2; if (inside(rgb(m, a0, b0))) x = m; else y = m; } L = x; }
+      let a = a0 * color, b = b0 * color, c = rgb(L, a, b);
       if (!inside(c)) { let x = 0, y = 1; for (let i = 0; i < 8; i++) { const m = (x + y) / 2; if (inside(rgb(L, a * m, b * m))) x = m; else y = m; } c = rgb(L, a * x, b * x); }
       for (const v of c) out.push(Math.round(255 * Math.min(1, Math.max(0, v)) ** (1 / 2.2)));
     }

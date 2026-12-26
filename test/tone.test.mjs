@@ -5,3 +5,4 @@ test('白っぽい映像は明暗が広がり、一番暗い所も消えない',
 test('暗い映像は明るくなりすぎない', () => { const b = bright(run(all((i) => { const v = 0.002 + 0.01 * i / 83; return [v, v, v]; }))); assert.ok(b[1] < 90, String(b)); });
 test('強調0は元の色のまま', () => { const lin = all((i) => [i / 83, (83 - i) / 83, 0.5]); run(lin, 0).forEach((v, i) => assert.ok(Math.abs(v - 255 * lin[i] ** (1 / 2.2)) <= 2)); });
 test('細かい明るさの揺れでちらつかない', () => { const st = {}, f = (k) => all((i) => { const v = 0.75 + 0.2 * i / 83 + k; return [v, v, v]; }); let p; for (let n = 0; n < 60; n++) { const o = tone(f(n % 2 ? 0.004 : -0.004), st, 1, n * 33); if (n > 30) assert.ok(Math.max(...o.map((v, i) => Math.abs(v - p[i]))) < 14); p = o; } });
+test('濃い緑や黄色は白くならない', () => { const c = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0.58, 0], [0.58, 0, 1]], o = run(all((i) => c[i % 5])); assert.ok(o[4] > 250 && o[3] < 20 && o[5] < 20, String(o.slice(3, 6))); assert.ok(o[9] > 250 && o[11] < 20, String(o.slice(9, 12))); });
