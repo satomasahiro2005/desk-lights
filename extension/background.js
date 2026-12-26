@@ -1,21 +1,23 @@
 import { J9, FILTER } from './j9.js';
-let j9 = null, port = null, tab = null, next = null, error = '', chain = Promise.resolve(), pumping = false;
+let j9 = null, port = null, tab = null, next = null, error = '', chain = Promise.resolve(), pumping = false, held = 0, cur = null;
 const queue = (f) => (chain = chain.then(f, f));                 // 開始と終了が重ならないように1つずつ
 const device = async () => (await navigator.hid.getDevices()).find((d) => d.vendorId === FILTER.vendorId && d.productId === FILTER.productId && d.collections.some((c) => c.usagePage === FILTER.usagePage));
 
 async function pump() {
   if (pumping) return; pumping = true;
-  try { while (j9 && next) { const f = next; next = null; if (!(await j9.show(f)) && !next) next = f; } } catch (e) { fail(e.message); }
+  try { if (j9 && Date.now() - held > 700) { held = Date.now(); if (await j9.hold()) next ??= cur; } while (j9 && next) { const f = cur = next; next = null; if (!(await j9.show(f)) && !next) next = f; } } catch (e) { fail(e.message); }
   pumping = false;
 }
 // YouTubeのボタンに今の状態を伝える
 const tell = (id, on, why = '') => id !== null && chrome.tabs.sendMessage(id, { j9: on, error: why }).catch(() => {});
+// 入にしたことを覚えておき、ページを読み直しても続ける
+const want = (on) => chrome.storage.session.set({ want: on });
 const start = (id) => chrome.scripting.executeScript({ target: { tabId: id }, files: ['sampler.js'] });
 // 機器を選ぶ画面は、ポップアップや小窓から出すとすぐ閉じるので、普通のタブで出す
 const connect = async (id) => { const t = await chrome.tabs.get(id); await chrome.tabs.create({ url: `connect.html?tab=${id}`, index: t.index + 1, openerTabId: id }); };
 function fail(m) { error = m; next = null; tell(tab, false, m); const p = port; port = null; p?.disconnect(); queue(end); }
 async function end() {
-  next = null; tell(tab, false); tab = null; while (pumping) await new Promise((r) => setTimeout(r, 10));
+  next = cur = null; tell(tab, false); tab = null; while (pumping) await new Promise((r) => setTimeout(r, 10));
   const k = j9; j9 = null; if (!k) return;
   try { await k.stop(); await chrome.storage.local.remove('saved'); await k.close(); } catch { /* 抜かれた。挿し直せば元の光り方に戻る */ if (!(await device())) await chrome.storage.local.remove('saved'); }
 }
@@ -27,6 +29,7 @@ async function begin(p) {
   if (port !== p) { j9 = k; return end(); }
   j9 = k; tell(tab, true); pump();
 }
+setInterval(() => { if (j9) pump(); }, 1000);          // 動画が止まっていて何も届かない間も見張る
 chrome.runtime.onConnect.addListener((p) => {
   if (p.name !== 'frames') return;
   const old = port; port = p; tab = p.sender.tab?.id ?? null; error = ''; const mine = tab; old?.disconnect();
@@ -37,10 +40,11 @@ chrome.runtime.onConnect.addListener((p) => {
 navigator.hid?.addEventListener('disconnect', (e) => { if (j9 && e.device === j9.dev) { j9 = null; chrome.storage.local.remove('saved'); fail('J9が外れました'); } });
 chrome.runtime.onMessage.addListener((m, from, reply) => {
   (async () => {
-    if (m.cmd === 'stop') { const p = port; port = null; p?.disconnect(); await queue(end); }
-    if (m.cmd === 'toggle') { const id = from.tab.id; if (tab === id) { const p = port; port = null; p?.disconnect(); await queue(end); } else if (await device()) await start(id); else await connect(id); }
+    if (m.cmd === 'stop') { await want(false); const p = port; port = null; p?.disconnect(); await queue(end); }
+    if (m.cmd === 'toggle') { const id = from.tab.id; if (tab === id) { await want(false); const p = port; port = null; p?.disconnect(); await queue(end); } else if (await device()) { await want(true); await start(id); } else await connect(id); }
     if (m.cmd === 'connect') await connect(m.tab);
-    if (m.cmd === 'start') { error = ''; await start(m.tab); await chrome.tabs.update(m.tab, { active: true }); }
+    if (m.cmd === 'hello' && (await chrome.storage.session.get('want')).want && (tab === null || tab === from.tab.id) && await device()) await start(from.tab.id);
+    if (m.cmd === 'start') { error = ''; await want(true); await start(m.tab); await chrome.tabs.update(m.tab, { active: true }); }
     return { ready: !!(await device()), tab, error };
   })().then(reply, (e) => reply({ ready: false, tab, error: /Cannot access|cannot be scripted/.test(e.message) ? 'このページでは使えません' : e.message }));
   return true;

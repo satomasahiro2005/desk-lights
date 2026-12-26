@@ -9,5 +9,5 @@
   b.addEventListener('click', async (e) => { e.stopPropagation(); try { const r = await chrome.runtime.sendMessage({ cmd: 'toggle' }); if (r?.error) say(r.error); } catch { say('ページを再読み込みしてください'); } });
   chrome.runtime.onMessage.addListener((m) => { if (!('j9' in m)) return; b.setAttribute('aria-pressed', String(m.j9)); svg.style.color = m.j9 ? '#6ea8ff' : '#fff'; b.title = m.j9 ? 'J9に映すのをやめる' : 'J9に映す'; if (m.error) say(m.error); });
   const place = () => { const c = document.querySelector('#movie_player .ytp-right-controls'); if (c && !c.contains(b)) (c.querySelector('.ytp-right-controls-left') || c).prepend(b); };
-  place(); setInterval(place, 1000);
+  place(); setInterval(place, 1000); chrome.runtime.sendMessage({ cmd: 'hello' }).catch(() => {});
 })();

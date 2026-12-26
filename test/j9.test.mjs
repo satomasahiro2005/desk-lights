@@ -27,3 +27,6 @@ test('途中で切れたあと、控えから元に戻せる', async () => {
   const f = new Fake(true), before = core(f.s), a = new J9(f); await a.open(); const saved = JSON.parse(JSON.stringify(await a.start())); await a.show(frame()); a.dev.removeEventListener('inputreport', a.onreport);
   const b = new J9(f); await b.open(); await b.start(saved); await b.show(frame()); await b.stop(); assert.equal(core(f.s), before);
 });
+test('mpv側が表示中に始めても、終わったら固まらず標準に戻る', async () => {
+  const f = new Fake(true); f.s.mode = 23; f.s.ind[0] = 0x80; const k = new J9(f); await k.open(); await k.start(); await k.show(frame()); await k.stop(); assert.equal(f.s.mode, 5); assert.equal(f.s.ind[0], 0);
+});

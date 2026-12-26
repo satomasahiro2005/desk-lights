@@ -52,7 +52,9 @@ export class J9 {
   }
   // saved: 前回きちんと終われなかったときに控えておいた元の状態
   async start(saved) {
-    this.state = saved || await this.read(); this.last = null;
+    this.state = saved || await this.read();
+    // 直接モードの途中だった(mpv側が表示中か、途中で切れた)。そこへ戻すと固まるので、終わったら本体の標準にする
+    if (this.state.mode === 23 && this.state.ind[0] & 0x80) this.state.mode = 5; this.state.ind[0] &= 0x7f; this.last = null;
     const [flag, pin] = this.state.ind;
     // 改造ファームは設定欄の後ろ2バイトにピンの値を書き続ける。公式ファームは送った値のまま
     await this.ask([RGB, 4, flag & 0x7f, pin, 0, 255]); await sleep(60);
@@ -66,6 +68,13 @@ export class J9 {
       await this.setEffect(1, effect(18, 0, 255)); await this.setEffect(0, effect(23, 255, 127)); await this.ask([7, 3, 2, 24], 3);
     }
     return this.state;
+  }
+  // mpv側の表示も同じモードを使い、終わるときに切っていく。切られていたら入れ直す
+  async hold() {
+    const s = this.state; if (!s || !this.full) return false;
+    const mode = (await this.ask([8, 3, 2], 3))[3], r = await this.ask([RGB, 3]);
+    if (mode === 23 && r[4] & 0x80) return false;
+    await this.ask([RGB, 8, 0]); await this.ask([RGB, 4, s.ind[0] | 0x80, s.ind[1], 0, 255]); await this.ask([7, 3, 2, 23], 3); this.last = null; return true;
   }
   // rgb: 84キー × RGB(ガンマ2.2)
   async show(rgb) {
