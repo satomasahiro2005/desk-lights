@@ -1,7 +1,7 @@
 // 動画からキー84個分の色を読む。ページに注入される
 (() => {
   window.__j9video?.stop();
-  const port = chrome.runtime.connect({ name: 'frames' }), S = 4, W = 64, H = 24, SAT = 1.2, MODES = ['near', 'mid', 'avg'], NAME = { near: 'ニアレスト', mid: '中間', avg: '平均' };
+  const port = chrome.runtime.connect({ name: 'frames' }), S = 4, W = 64, H = 24, MODES = ['near', 'mid', 'avg'], NAME = { near: 'ニアレスト', mid: '中間', avg: '平均' };
   const one = (n) => Array(n).fill(1), C = { near: [], mid: [], avg: [] };
   [one(16), [...one(13), 2, 1], [1.5, ...one(12), 1.5, 1], [1.75, ...one(11), 2.25, 1], [2.25, ...one(10), 1.75, 1, 1], [1.25, 1.25, 1.25, 6.25, ...one(6)]].forEach((row, y) => {
     let x = 0;
@@ -14,20 +14,19 @@
   // 高画質の動画を直接読むと遅いので、縮小してから読む。平均は直線の明るさで取り、ガンマ2.2に戻して送る
   const small = new OffscreenCanvas(W, H), gs = small.getContext('2d'), g = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
   const LIN = Float64Array.from({ length: 256 }, (_, i) => (i / 255) ** 2.2);
-  let set = { mode: 'mid', crop: 80 }, prev = '', label, timer;
+  let set = { mode: 'mid', crop: 80, boost: 100 }, range = {}, prev = '', label, timer;
   const video = () => [...document.querySelectorAll('video')].filter((v) => v.videoWidth && v.readyState >= 2).sort((a, b) => (a.paused - b.paused) || b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
   const tick = () => {
     const v = video(); if (!v) return;
     try {
       const f = set.crop / 100, w = v.videoWidth, h = v.videoHeight; gs.imageSmoothingEnabled = set.mode !== 'near'; gs.imageSmoothingQuality = 'high';
       gs.drawImage(v, w * (1 - f) / 2, h * (1 - f) / 2, w * f, h * f, 0, 0, W, H); g.drawImage(small, 0, 0);
-      const d = g.getImageData(0, 0, W, H).data, out = [];
+      const d = g.getImageData(0, 0, W, H).data, lin = [];
       for (const a of C[set.mode]) {
         const s = [0, 0, 0]; for (const p of a) for (let k = 0; k < 3; k++) s[k] += LIN[d[p + k]];
-        const x = Math.max(...s) || 1, sat = 1 - Math.min(...s) / x, q = sat > 0.02 ? Math.min(1, sat * SAT) / sat : 0;
-        for (let k = 0; k < 3; k++) out.push(Math.round(255 * (x / a.length * (1 - (1 - s[k] / x) * q)) ** (1 / 2.2)));
+        for (const x of s) lin.push(x / a.length);
       }
-      const t = out.join(); if (t !== prev) { prev = t; port.postMessage(out); }
+      const out = globalThis.j9tone(lin, range, (set.boost ?? 100) / 100, performance.now()), t = out.join(); if (t !== prev) { prev = t; port.postMessage(out); }
     } catch (e) { stop(); port.postMessage({ error: e.name === 'SecurityError' ? 'このサイトの動画は読み取れません' : String(e.message || e) }); }
   };
   const show = () => {
@@ -41,9 +40,9 @@
     if (e.code === 'KeyQ') set.mode = MODES[(MODES.indexOf(set.mode) + 1) % 3]; else if (e.code === 'BracketLeft') set.crop = Math.max(20, set.crop - 5); else if (e.code === 'BracketRight') set.crop = Math.min(100, set.crop + 5); else return;
     e.preventDefault(); e.stopImmediatePropagation(); show(); chrome.storage.local.set({ set });
   };
-  const changed = (c) => { if (c.set?.newValue) set = { ...c.set.newValue }; };
+  const changed = (c) => { if (c.set?.newValue) set = { ...set, ...c.set.newValue }; };
   const id = setInterval(tick, 16);
   const stop = () => { clearInterval(id); removeEventListener('keydown', key, true); chrome.storage?.onChanged.removeListener(changed); label?.remove(); delete window.__j9video; };
-  chrome.storage.local.get('set').then((s) => { if (s.set) set = s.set; }); chrome.storage.onChanged.addListener(changed); addEventListener('keydown', key, true); port.onDisconnect.addListener(stop);
+  chrome.storage.local.get('set').then((s) => { if (s.set) set = { ...set, ...s.set }; }); chrome.storage.onChanged.addListener(changed); addEventListener('keydown', key, true); port.onDisconnect.addListener(stop);
   window.__j9video = { stop: () => { stop(); port.disconnect(); } };
 })();

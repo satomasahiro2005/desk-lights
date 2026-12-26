@@ -12,7 +12,7 @@ async function pump() {
 const tell = (id, on, why = '') => id !== null && chrome.tabs.sendMessage(id, { j9: on, error: why }).catch(() => {});
 // 入にしたことを覚えておき、ページを読み直しても続ける
 const want = (on) => chrome.storage.session.set({ want: on });
-const start = (id) => chrome.scripting.executeScript({ target: { tabId: id }, files: ['sampler.js'] });
+const start = (id) => chrome.scripting.executeScript({ target: { tabId: id }, files: ['tone.js', 'sampler.js'] });
 // 機器を選ぶ画面は、ポップアップや小窓から出すとすぐ閉じるので、普通のタブで出す
 const connect = async (id) => { const t = await chrome.tabs.get(id); await chrome.tabs.create({ url: `connect.html?tab=${id}`, index: t.index + 1, openerTabId: id }); };
 function fail(m) { error = m; next = null; tell(tab, false, m); const p = port; port = null; p?.disconnect(); queue(end); }

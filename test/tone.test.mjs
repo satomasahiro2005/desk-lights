@@ -1,0 +1,7 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import '../extension/tone.js';
+const N = 84, tone = globalThis.j9tone, all = (f) => Array.from({ length: N }, (_, i) => f(i)).flat(), run = (lin, boost = 1) => tone(lin, {}, boost, 0), bright = (o) => { const m = Array.from({ length: N }, (_, i) => Math.max(...o.slice(i * 3, i * 3 + 3))); return [Math.min(...m), Math.max(...m)]; };
+test('真っ黒は黒、真っ白は白のまま', () => { assert.deepEqual(bright(run(all(() => [0, 0, 0]))), [0, 0]); assert.ok(bright(run(all(() => [1, 1, 1])))[0] >= 254); });
+test('白っぽい映像は明暗が広がり、一番暗い所も消えない', () => { const lin = all((i) => { const v = 0.7 + 0.3 * i / 83; return [v, v * 0.93, v]; }), a = bright(run(lin, 0)), b = bright(run(lin)); assert.ok(a[1] - a[0] < 45); assert.ok(b[1] - b[0] > 90, String(b)); assert.ok(b[0] > 20); });
+test('暗い映像は明るくなりすぎない', () => { const b = bright(run(all((i) => { const v = 0.002 + 0.01 * i / 83; return [v, v, v]; }))); assert.ok(b[1] < 90, String(b)); });
+test('強調0は元の色のまま', () => { const lin = all((i) => [i / 83, (83 - i) / 83, 0.5]); run(lin, 0).forEach((v, i) => assert.ok(Math.abs(v - 255 * lin[i] ** (1 / 2.2)) <= 2)); });
+test('細かい明るさの揺れでちらつかない', () => { const st = {}, f = (k) => all((i) => { const v = 0.75 + 0.2 * i / 83 + k; return [v, v, v]; }); let p; for (let n = 0; n < 60; n++) { const o = tone(f(n % 2 ? 0.004 : -0.004), st, 1, n * 33); if (n > 30) assert.ok(Math.max(...o.map((v, i) => Math.abs(v - p[i]))) < 14); p = o; } });
