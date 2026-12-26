@@ -9,13 +9,18 @@ const PWM = Uint8Array.from({ length: 256 }, (_, i) => Math.round(255 * (i / 255
 
 export class J9 {
   constructor(device) {
-    this.dev = device; this.wait = []; this.lost = 0; this.row = 0; this.last = null; this.state = null;
+    this.dev = device; this.wait = []; this.lost = 0; this.row = 0; this.last = null; this.state = null; this.stray = [[], []];
     this.onreport = (e) => {
       const r = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
       const i = this.wait.findIndex((w) => w.head.every((b, k) => r[k] === b));
       if (i >= 0) this.wait.splice(i, 1)[0].done(r);
+      else if (r[0] === RGB && r[1] === 10) this.stray[0] = [...this.stray[0].slice(-3), performance.now()];
+      else if (r[0] === 8 && r[1] === 3) this.stray[1] = [...this.stray[1].slice(-1), performance.now()];
     };
   }
+  // 頼んでいない返事が続く = mpv側も動いている。返事はつないでいる全員に届く。
+  // 色が変わらない間は色の返事が来ないので、0.7秒ごとの見張りの返事でも見分ける
+  get shared() { const [c, h] = this.stray, t = performance.now(); return (c.length === 4 && t - c[0] < 1000) || (h.length === 2 && t - h[0] < 2200); }
   async open() { if (!this.dev.opened) await this.dev.open(); this.dev.addEventListener('inputreport', this.onreport); }
   async close() { this.dev.removeEventListener('inputreport', this.onreport); if (this.dev.opened) await this.dev.close(); }
 

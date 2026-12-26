@@ -1,11 +1,13 @@
 import { J9, FILTER } from './j9.js';
-let j9 = null, port = null, tab = null, next = null, error = '', chain = Promise.resolve(), pumping = false, held = 0, cur = null;
+let j9 = null, port = null, tab = null, next = null, error = '', chain = Promise.resolve(), pumping = false, held = 0, cur = null, gave = false;
 const queue = (f) => (chain = chain.then(f, f));                 // 開始と終了が重ならないように1つずつ
 const device = async () => (await navigator.hid.getDevices()).find((d) => d.vendorId === FILTER.vendorId && d.productId === FILTER.productId && d.collections.some((c) => c.usagePage === FILTER.usagePage));
 
 async function pump() {
   if (pumping) return; pumping = true;
-  try { if (j9 && Date.now() - held > 700) { held = Date.now(); if (await j9.hold()) next ??= cur; } while (j9 && next) { const f = cur = next; next = null; if (await j9.show(f)) port?.postMessage(1); else next ??= f; } } catch (e) { fail(e.message); }
+  try { if (j9 && Date.now() - held > 700) { held = Date.now(); if (await j9.hold()) next ??= cur; } if (gave && j9 && !j9.shared) { gave = false; next ??= cur; }
+    // 同時に送るとちらつくので、mpv側が出している間は譲る
+    while (j9 && next) { const f = cur = next; next = null; if (j9.shared) { gave = true; break; } if (await j9.show(f)) port?.postMessage(1); else next ??= f; } } catch (e) { fail(e.message); }
   pumping = false;
 }
 // YouTubeのボタンに今の状態を伝える

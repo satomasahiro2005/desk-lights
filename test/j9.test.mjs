@@ -30,3 +30,10 @@ test('途中で切れたあと、控えから元に戻せる', async () => {
 test('mpv側が表示中に始めても、終わったら固まらず標準に戻る', async () => {
   const f = new Fake(true); f.s.mode = 23; f.s.ind[0] = 0x80; const k = new J9(f); await k.open(); await k.start(); await k.show(frame()); await k.stop(); assert.equal(f.s.mode, 5); assert.equal(f.s.ind[0], 0);
 });
+test('ひとりで送っている間は譲らない', async () => { const k = new J9(new Fake(true)); await k.open(); await k.start(); for (let i = 0; i < 30; i++) { await k.show(frame()); await k.hold(); assert.equal(k.shared, false); } });
+test('mpv側が色を送っている間と、色が変わらず見張りだけの間は譲る', async () => {
+  const f = new Fake(true), a = new J9(f), b = new J9(f), wait = (ms) => new Promise((r) => setTimeout(r, ms)); await a.open(); await b.open(); await a.start(); await b.start(); await wait(5);
+  a.stray = [[], []]; await b.show(frame()); assert.equal(a.shared, true);
+  a.stray = [[], []]; await b.hold(); assert.equal(a.shared, false); await wait(700); await b.hold(); assert.equal(a.shared, true);
+  await wait(2300); assert.equal(a.shared, false);
+});
