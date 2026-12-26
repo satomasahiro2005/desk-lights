@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "J9 Video",
   "description": "再生中の動画をKeychron J9のキーに映す",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "minimum_chrome_version": "117",
   "permissions": [
     "activeTab",

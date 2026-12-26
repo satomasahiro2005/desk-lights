@@ -6,6 +6,7 @@ input{position:absolute;opacity:0}label:has(:checked){border-color:#2b6cff;backg
 div{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:8px}output{display:grid;place-items:center}p{margin:0;color:#d33}p:empty{display:none}</style>
 <button id="go"></button><p id="err" role="alert"></p>
 <fieldset><label><input type="radio" name="mode" value="near">ニアレスト</label><label><input type="radio" name="mode" value="mid">中間</label><label><input type="radio" name="mode" value="avg">平均</label></fieldset>
+<fieldset><label><input type="radio" name="sway" value="off">揺らしなし</label><label><input type="radio" name="sway" value="fast">速い</label><label><input type="radio" name="sway" value="slow">ゆっくり</label></fieldset>
 <div><button id="dn" aria-label="範囲を狭める">−</button><output id="crop"></output><button id="up" aria-label="範囲を広げる">＋</button></div>
 <div><button id="less" aria-label="強調を弱める">−</button><output id="boost"></output><button id="more" aria-label="強調を強める">＋</button></div>
 <script type="module" src="popup.js"></script></html>

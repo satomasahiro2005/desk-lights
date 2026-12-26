@@ -5,7 +5,7 @@ const device = async () => (await navigator.hid.getDevices()).find((d) => d.vend
 
 async function pump() {
   if (pumping) return; pumping = true;
-  try { if (j9 && Date.now() - held > 700) { held = Date.now(); if (await j9.hold()) next ??= cur; } while (j9 && next) { const f = cur = next; next = null; if (!(await j9.show(f)) && !next) next = f; } } catch (e) { fail(e.message); }
+  try { if (j9 && Date.now() - held > 700) { held = Date.now(); if (await j9.hold()) next ??= cur; } while (j9 && next) { const f = cur = next; next = null; if (await j9.show(f)) port?.postMessage(1); else next ??= f; } } catch (e) { fail(e.message); }
   pumping = false;
 }
 // YouTubeのボタンに今の状態を伝える
