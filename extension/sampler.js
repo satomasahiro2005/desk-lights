@@ -14,7 +14,7 @@
   // 高画質の動画を直接読むと遅いので、縮小してから読む。平均は直線の明るさで取り、ガンマ2.2に戻して送る
   const small = new OffscreenCanvas(W, H), gs = small.getContext('2d'), g = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
   const LIN = Float64Array.from({ length: 256 }, (_, i) => (i / 255) ** 2.2);
-  let set = { mode: 'mid', crop: 80, boost: 100, sway: 'off', px: 3 }, range = {}, phase = 0, shown = 0, prev = '', label, timer;
+  let set = { mode: 'mid', crop: 80, boost: 100, sway: 'slow', px: 3 }, range = {}, phase = 0, shown = 0, prev = '', label, timer;
   const video = () => [...document.querySelectorAll('video')].filter((v) => v.videoWidth && v.readyState >= 2).sort((a, b) => (a.paused - b.paused) || b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
   // 読む位置を全部のキーでそろえてずらす。幅は縦1080の動画でのピクセル数。速い: 4か所を順に、ゆっくり: 1.6秒で円を1周
   const shift = () => { if (set.sway === 'fast') return [[-1, -1], [1, 1], [1, -1], [-1, 1]][phase % 4]; if (set.sway === 'slow') { const a = performance.now() / 1600 * 2 * Math.PI; return [Math.cos(a), Math.sin(a)]; } return [0, 0]; };

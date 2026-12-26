@@ -1,4 +1,4 @@
-const $ = (q) => document.querySelector(q); let set = { mode: 'mid', crop: 80, boost: 100, sway: 'off', px: 3 }, st = {}; const PX = [1, 2, 3, 4, 6, 8, 12, 16, 24];
+const $ = (q) => document.querySelector(q); let set = { mode: 'mid', crop: 80, boost: 100, sway: 'slow', px: 3 }, st = {}; const PX = [1, 2, 3, 4, 6, 8, 12, 16, 24];
 const draw = () => { $(`[value=${set.mode}]`).checked = $(`[value=${set.sway}]`).checked = true; $('#px').textContent = `揺れ幅${set.px}px`; $('#crop').textContent = `範囲${set.crop}%`; $('#boost').textContent = `強調${set.boost}%`; $('#go').textContent = !st.ready ? 'J9を接続' : st.tab !== null ? '止める' : 'このタブを映す'; $('#err').textContent = st.error || ''; };
 const save = () => { draw(); chrome.storage.local.set({ set }); };
 const ask = async (cmd) => { st = await chrome.runtime.sendMessage({ cmd }); draw(); };
