@@ -1,0 +1,9 @@
+{
+  "name": "keychron-j9-video",
+  "private": true,
+  "license": "GPL-2.0-or-later",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/"
+  }
+}
