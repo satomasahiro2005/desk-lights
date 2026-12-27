@@ -1,9 +1,10 @@
 // Decides what the lights show: the window of a video player, or what Spotify is
 // playing. Each of them tells it what it is doing; lights.exe does the rest.
 //
-//   node server/server.js
+//   node server/server.js [how the last one ended]
 //
-// Stays up, on this machine only; a second copy finds the port taken and leaves.
+// Stays up, on this machine only; a second copy finds the port taken and leaves. What
+// install.ps1 sets up starts it again when it ends with anything but 0, and says with what.
 //
 //   POST /video    { window, paused, on } from a player, on every change and every few
 //                  seconds: the title of its window, "" once that is closed.
@@ -100,9 +101,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try { if (fs.statSync(at).size > 2e6) fs.renameSync(at, at + ".old"); } catch (e) {}
   const log = (...parts) => { try { fs.appendFileSync(at, new Date().toISOString() + " " + parts.join(" ") + "\n"); } catch (e) {} };
   process.on("unhandledRejection", (e) => log("UNHANDLED", String((e && e.stack) || e)));
+  process.on("uncaughtException", (e) => { log("UNCAUGHT", String((e && e.stack) || e)); process.exit(1); });
   const ffmpeg = [path.join(E.LOCALAPPDATA, "Microsoft", "WinGet", "Links"), ...(E.PATH || "").split(path.delimiter)]
     .map((d) => path.join(d.replace(/"/g, ""), "ffmpeg.exe")).find((f) => fs.existsSync(f));
   const server = serve({ lights: new Lights({ log }), log, ffmpeg });
   server.on("error", (e) => { if (e.code !== "EADDRINUSE") log("SERVER-ERROR", String(e)); process.exit(e.code === "EADDRINUSE" ? 0 : 1); });
-  server.listen(PORT, "127.0.0.1", () => log("LISTEN", PORT, "pid=" + process.pid));
+  server.listen(PORT, "127.0.0.1", () => log("LISTEN", PORT, "pid=" + process.pid, ...(process.argv[2] ? ["after exit", process.argv[2]] : [])));
 }
