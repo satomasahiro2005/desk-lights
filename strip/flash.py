@@ -1,4 +1,5 @@
-# 作る: cmake -S strip -B strip/build -G Ninja && ninja -C strip/build（PICO_SDK_PATH に Pico SDK）
+# 作る: cmake -S strip -B strip/build -G Ninja && ninja -C strip/build
+#   環境変数 PICO_SDK_PATH に Pico SDK。C++ コンパイラが PATH に無いときは -Dpicotool_DIR=<できあいの picotool>
 # RPI-RP2 ドライブが現れたら front.uf2 を書き込み、シリアルで返事を確かめる。要 pyserial
 import os, shutil, string, sys, time
 import serial, serial.tools.list_ports as lp
