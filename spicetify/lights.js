@@ -1,12 +1,12 @@
 // The cover of what is playing, or the short film some songs have, on the keyboard
 // and the strip of lights, in time with the music. A Spicetify extension: it tells
-// the server of Play on all screens (host/server.js), which lights them.
+// the server (server/server.js), which lights them.
 (async function lights() {
   while (!(window.Spicetify && Spicetify.Player && Spicetify.Player.addEventListener && Spicetify.Playbar && Spicetify.LocalStorage && Spicetify.Platform)) {
     await new Promise((r) => setTimeout(r, 200));
   }
   const { Player, LocalStorage, GraphQL } = Spicetify;
-  const AT = "http://127.0.0.1:8777/api/spotify";
+  const AT = "http://127.0.0.1:8778/spotify";
   const SIDE = 128;
   let on = LocalStorage.get("lights:on") !== "no";
   let line = null, turn = 0;

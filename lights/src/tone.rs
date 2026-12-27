@@ -75,7 +75,7 @@ impl Tone {
 
 #[cfg(test)]
 mod tests {
-    // The same picture through extension/tone.js in keychron-j9-video.
+    // The same picture through ../extension/tone.js.
     #[test]
     fn same_as_the_extension() {
         let f = |i: usize, k: usize| (i * k % 84) as f32 / 83.;

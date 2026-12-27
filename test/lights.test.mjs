@@ -1,12 +1,11 @@
-"use strict";
-const test = require("node:test");
-const assert = require("node:assert");
-const fs = require("fs");
-const os = require("os");
-const path = require("path");
-const { Lights, clip, pace } = require("../host/lights.js");
+import test from "node:test";
+import assert from "node:assert";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Lights, clip, pace } from "../server/lights.js";
 
-// Stands in for keys.exe: writes down when it starts and when it has finished
+// Stands in for lights.exe: writes down when it starts and when it has finished
 // putting the lights back, which takes a while.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lights-"));
 const said = path.join(dir, "log");
@@ -17,7 +16,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const lines = () => fs.readFileSync(said, "utf8").trim().split("\n");
 function make() {
   fs.writeFileSync(said, "");
-  return new Lights({ here: true, exe: process.execPath, before: [fake], log() {}, title: "film" });
+  return new Lights({ exe: process.execPath, before: [fake], log() {} });
 }
 
 test("the next one starts only after the last has put the lights back", async () => {
@@ -26,7 +25,7 @@ test("the next one starts only after the last has put the lights back", async ()
   l.show(c);
   l.want("music");
   await wait(400);
-  l.want("mpv");
+  l.want("window", "film");
   await wait(700);
   l.want("");
   await wait(500);
@@ -35,10 +34,10 @@ test("the next one starts only after the last has put the lights back", async ()
 
 test("there and back before it has gone starts it again", async () => {
   const l = make();
-  l.want("mpv");
+  l.want("window", "film");
   await wait(300);
   l.want("");
-  l.want("mpv");
+  l.want("window", "film");
   await wait(700);
   l.want("");
   await wait(500);
@@ -67,4 +66,16 @@ test("a clip says how much there is of it", () => {
   assert.deepStrictEqual([0, 4, 8, 12].map((i) => c.readUInt32LE(i)), [2, 3, 5, 30000]);
   assert.strictEqual(c.length, 16 + 120);
   assert.strictEqual(clip(2, 3, 30, Buffer.alloc(3)), null);
+});
+
+test("two titles are two windows", async () => {
+  const l = make();
+  l.want("window", "film");
+  await wait(300);
+  l.want("window", "film");
+  l.want("window", "other");
+  await wait(700);
+  l.want("");
+  await wait(500);
+  assert.deepStrictEqual(lines(), ["start film", "end film 0", "start other", "end other 0"]);
 });

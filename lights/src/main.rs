@@ -2,9 +2,9 @@
 // strip around the front of the computer (front.rs) with a light show over them, in
 // time with the sound. Either will do.
 //
-//   keys.exe <title of the window> [test | front | film]
-//   keys.exe - party
-//   keys.exe - music [test]
+//   lights.exe <title of the window> [test | front | film]
+//   lights.exe - party
+//   lights.exe - music [test]
 //
 // front: only the strip. film: the edges of the picture without the show.
 // party: only the show, whatever is playing.
@@ -13,7 +13,7 @@
 // Reads the window the way a screen recorder does, so it does not matter what
 // is in front of it, lets the GPU shrink the picture, and sends 84 colours.
 // Leaves when the window does or stdin closes, and puts the lights back.
-// Needs the patched firmware: github.com/satomasahiro2005/keychron-j9-video
+// Needs the patched firmware (../firmware), and strip/ on the board for the strip.
 mod ear;
 mod front;
 mod music;
