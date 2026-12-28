@@ -9,7 +9,7 @@
 //   POST /video    { window, paused, on } from a player, on every change and every few
 //                  seconds: the title of its window, "" once that is closed.
 //   GET  /spotify  held open by spicetify/lights.js for as long as Spotify is there
-//   POST /spotify  { playing, cover, film, tempo, on, now }, whichever of them has changed
+//   POST /spotify  { playing, cover, film, tempo, score, on, now }, whichever of them has changed
 //   GET  /control  what there is to see on a remote: how the lights look, and the song
 //   POST /control  { look: { level, keys, strip, beat } }, whichever of them is to change, or
 //                  { spotify: { do: "toggle" | "next" | "previous" } | { volume } | { lights } }
@@ -83,8 +83,8 @@ export function serve({ lights, log, ffmpeg = "", silent = 15000, look = {}, kee
   function song(b) {
     if (typeof b.on === "boolean") spotify.on = b.on;
     if (b.now && typeof b.now === "object") {
-      const { title, artist, art, volume } = b.now, line = (v) => String(v || "").slice(0, 300);
-      spotify.now = { title: line(title), artist: line(artist), art: /^https:\/\/[\w.-]+\.(scdn\.co|spotifycdn\.com)\//.test(art) ? art : "", volume: Number.isFinite(volume) ? volume : null };
+      const { title, artist, art, volume, device } = b.now, line = (v) => String(v || "").slice(0, 300);
+      spotify.now = { title: line(title), artist: line(artist), art: /^https:\/\/[\w.-]+\.(scdn\.co|spotifycdn\.com)\//.test(art) ? art : "", volume: Number.isFinite(volume) ? volume : null, device: line(device) };
     }
     if (Object.keys(b).some((k) => k !== "now")) log("SPOTIFY", ...Object.keys(b).map((k) => (["playing", "tempo", "trouble", "on"].includes(k) ? k + "=" + JSON.stringify(b[k]) : k)));
     if (typeof b.cover === "string") {
@@ -93,6 +93,7 @@ export function serve({ lights, log, ffmpeg = "", silent = 15000, look = {}, kee
       if (c) lights.show(c);
     }
     if (b.tempo !== undefined) lights.beat(b.tempo);
+    if (b.score !== undefined) lights.play(b.score);
     // An extension cannot open the file in Spotify's page, so it is done here.
     if (ffmpeg && /^https:\/\/canvaz\.scdn\.co\/[\w\/.-]+$/.test(b.film)) {
       const mine = spotify.song;

@@ -3,7 +3,7 @@ import assert from "node:assert";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Lights, clip, pace } from "../server/lights.js";
+import { Lights, clip, pace, score } from "../server/lights.js";
 
 // Stands in for lights.exe: writes down when it starts and when it has finished
 // putting the lights back, which takes a while.
@@ -89,4 +89,11 @@ test("how they look goes to the one that runs, and with the next from its start"
   l.want("");
   await wait(600);
   assert.deepStrictEqual(lines(), ["start film", "end film 16"]);
+});
+
+test("a song elsewhere is told by how far it is now", () => {
+  const of = (b) => Array.from({ length: b.length / 4 }, (_, i) => b.readUInt32LE(i * 4));
+  assert.deepStrictEqual(of(score({ start: 1000, beats: [30.4, 401, -1, "x", 772] }, 6000)), [0, 3, 5000, 2, 30, 401, 772]);
+  assert.deepStrictEqual(of(score(null)), [0, 0, 0, 3]);
+  assert.deepStrictEqual(of(score({ start: 9000, beats: null }, 6000)), [0, 0, 0, 2]);
 });

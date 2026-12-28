@@ -22,7 +22,7 @@ async function make(t, state, early) {
   const Spicetify = {
     Player: { data: null, origin: {}, isPlaying() { throw new Error("the first one never works"); }, addEventListener() {} },
     Playbar: { Button: class { constructor() { buttons++; } element = { setAttribute() {} }; } }, LocalStorage: { get: () => null, set() {} },
-    Platform: { PlaybackAPI: { _volume: 0.5, async setVolume(v) { this._volume = v; } }, PlayerAPI: { skipToNext: async () => done.push("next"), skipToPrevious: async () => done.push("previous"), pause: async () => { done.push("pause"); state.isPaused = true; }, resume: async () => { done.push("resume"); state.isPaused = false; }, _state: state, _events: { addListener: (k, f) => { update = f; } } } },
+    Platform: { ConnectAPI: { getState: () => ({ activeDevice: state.device || { isLocal: true, name: "PC" } }) }, PlaybackAPI: { _volume: 0.5, async setVolume(v) { this._volume = v; } }, PlayerAPI: { skipToNext: async () => done.push("next"), skipToPrevious: async () => done.push("previous"), pause: async () => { done.push("pause"); state.isPaused = true; }, resume: async () => { done.push("resume"); state.isPaused = false; }, _state: state, _events: { addListener: (k, f) => { update = f; } } } },
     getAudioData: async () => ({ beats: Array(40).fill({ duration: 0.5 }) }),
     GraphQL: { Definitions: { canvas: 1 }, Request: async () => ({ data: { trackUnion: { canvas: null } } }) },
   };
@@ -92,7 +92,7 @@ test("without a picture there is still a cover", async (t) => {
 
 test("a remote is told what is on, and is done what it asks", async (t) => {
   const s = await make(t, { item: { ...track("a"), name: "Song", artists: [{ name: "One" }, { name: "Two" }] }, isPaused: false });
-  assert.deepStrictEqual(s.said.filter((x) => x.now), [{ now: { title: "Song", artist: "One, Two", art: "https://i.scdn.co/image/a", volume: 0.5 } }]);
+  assert.deepStrictEqual(s.said.filter((x) => x.now), [{ now: { title: "Song", artist: "One, Two", art: "https://i.scdn.co/image/a", volume: 0.5, device: "" } }]);
   assert.deepStrictEqual(s.said.filter((x) => "on" in x), [{ on: true }]);
   s.said.length = 0;
   s.ask({ do: "toggle" }); await wait(20);
@@ -103,4 +103,26 @@ test("a remote is told what is on, and is done what it asks", async (t) => {
   assert.deepStrictEqual(s.said.filter((x) => "playing" in x), [{ playing: false }, { playing: true }]);
   assert.strictEqual(s.said.find((x) => x.now).now.volume, 0.2);
   assert.deepStrictEqual(s.said.filter((x) => "on" in x), [{ on: false }]);
+});
+
+test("a song on another device comes with its beats and where it is", async (t) => {
+  const state = { item: track("a"), isPaused: false, timestamp: 1000000, positionAsOfTimestamp: 4000 };
+  const s = await make(t, state);
+  assert.ok(!s.said.some((x) => "score" in x));
+  s.said.length = 0;
+  state.device = { isLocal: false, name: "iPhone" };
+  await wait(80);
+  const [one, ...more] = s.said.filter((x) => "score" in x);
+  assert.strictEqual(more.length, 0);
+  assert.strictEqual(one.score.start, 996000);
+  assert.strictEqual(one.score.beats.length, 40);
+  assert.strictEqual(s.said.find((x) => x.now).now.device, "iPhone");
+  s.said.length = 0;
+  state.positionAsOfTimestamp = 90000;
+  await wait(80);
+  assert.deepStrictEqual(s.said.map((x) => x.score && x.score.start), [910000]);
+  s.said.length = 0;
+  state.device = null;
+  await wait(80);
+  assert.ok(s.said.some((x) => x.score === null));
 });

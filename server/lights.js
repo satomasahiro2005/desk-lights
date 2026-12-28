@@ -34,6 +34,16 @@ export function look({ level, keys, strip, beat }) {
   return word;
 }
 
+// The beats of a song that plays on another device: when it began by this clock, and when
+// each beat falls after that, in milliseconds. null when it plays here.
+export function score(s, now = Date.now()) {
+  const beats = s && Array.isArray(s.beats) ? s.beats.filter((v) => v >= 0 && v < 36e5).slice(0, 20000) : [];
+  const word = Buffer.alloc(16 + beats.length * 4);
+  if (!s || !Number.isFinite(s.start)) { word.writeUInt32LE(3, 12); return word.subarray(0, 16); }
+  [0, beats.length, Math.min(36e6, Math.max(0, Math.round(now - s.start))), 2, ...beats.map(Math.round)].forEach((v, i) => word.writeUInt32LE(v, i * 4));
+  return word;
+}
+
 // The film of a song. It is seven seconds or so, upright.
 export function film(ffmpeg, url) {
   return new Promise((resolve, reject) => {
@@ -45,7 +55,7 @@ export function film(ffmpeg, url) {
 export class Lights {
   // opts: { log, exe, before } - before: what comes ahead of the arguments, for the tests
   constructor({ log, exe = EXE, before = [] }) {
-    Object.assign(this, { log, exe, before, source: "", title: "", child: null, leaving: false, picture: null, tempo: null, style: null });
+    Object.assign(this, { log, exe, before, source: "", title: "", child: null, leaving: false, picture: null, tempo: null, style: null, elsewhere: null });
   }
 
   get here() { return fs.existsSync(this.exe); }
@@ -89,7 +99,7 @@ export class Lights {
     k.stderr.on("data", (d) => this.log("LIGHTS", String(d).trim()));
     k.on("error", (e) => { this.log("LIGHTS-FAIL", String(e)); gone(); });
     k.on("exit", gone);
-    if (music) for (const w of [this.tempo, this.picture]) if (w) k.stdin.write(w);
+    if (music) for (const w of [this.tempo, this.elsewhere && score(this.elsewhere), this.picture]) if (w) k.stdin.write(w);
   }
 
   show(picture) {
@@ -100,7 +110,12 @@ export class Lights {
   }
 
   // Spotify is new here, so the last song says nothing about this one.
-  forget() { this.picture = this.tempo = null; }
+  forget() { this.picture = this.tempo = this.elsewhere = null; }
+
+  play(there) {
+    this.elsewhere = there;
+    if (this.source === "music" && this.child && !this.leaving) this.child.stdin.write(score(there));
+  }
 
   beat(range) {
     this.tempo = pace(range);

@@ -9,7 +9,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // The server with lights that only write down what they are to show.
 async function make(t, silent, look) {
   const said = [], given = [], kept = [], worn = [];
-  const lights = { here: true, want: (...a) => { const s = a.join(" "); if (s !== said.at(-1)) said.push(s); }, show: (c) => given.push(c.length), beat: (r) => given.push(r), forget: () => given.push("forget"), wear: (v) => { worn.push(v); } };
+  const lights = { here: true, want: (...a) => { const s = a.join(" "); if (s !== said.at(-1)) said.push(s); }, show: (c) => given.push(c.length), beat: (r) => given.push(r), play: (v) => given.push(v), forget: () => given.push("forget"), wear: (v) => { worn.push(v); } };
   const server = serve({ lights, log() {}, silent, look, keep: (v) => kept.push(v) });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -106,7 +106,10 @@ test("what a remote asks of the song goes to Spotify", async (t) => {
   let heard = "";
   await new Promise((resolve) => http.get({ port: s.port, host: "127.0.0.1", path: "/spotify", headers: { origin: SPOTIFY } }, (r) => { r.setEncoding("utf8"); r.on("data", (d) => { heard += d; }); r.on("error", () => {}); resolve(); }));
   await s.spotify({ playing: true, now: { title: "a", artist: "b", art: "https://i.scdn.co/image/1", volume: 0.5, more: 1 } });
-  assert.deepStrictEqual((await s.control()).spotify, { playing: true, lights: true, title: "a", artist: "b", art: "https://i.scdn.co/image/1", volume: 0.5 });
+  assert.deepStrictEqual((await s.control()).spotify, { playing: true, lights: true, title: "a", artist: "b", art: "https://i.scdn.co/image/1", volume: 0.5, device: "" });
+  await s.spotify({ score: { start: 5, beats: [1] }, now: { device: "iPhone" } });
+  assert.deepStrictEqual(s.given.at(-1), { start: 5, beats: [1] });
+  assert.strictEqual((await s.control()).spotify.device, "iPhone");
   await s.control({ spotify: { do: "next", volume: 7, lights: false } });
   await s.control({ spotify: { do: "format c:" } });
   await wait(50);

@@ -74,6 +74,31 @@ pub struct Heard {
     pub silent: bool,
 }
 
+// The beats of a song that plays somewhere else, where there is nothing to listen to: when
+// each of them falls, in seconds, and how far the song was at a moment.
+pub struct Score { beats: Vec<f64>, at: f64, since: std::time::Instant, heard: f64 }
+
+impl Score {
+    pub fn new(beats: Vec<f64>, at: f64) -> Self { Score { beats, at, since: std::time::Instant::now(), heard: at } }
+    // What there would have been to hear since the last time.
+    pub fn hear(&mut self) -> Vec<Heard> { self.until(self.at + self.since.elapsed().as_secs_f64()) }
+    fn until(&mut self, now: f64) -> Vec<Heard> {
+        let step = (HOP as f32 / HZ) as f64;
+        if now - self.heard > 2. { self.heard = now - step; }
+        let mut out = vec![];
+        while self.heard + step <= now {
+            let (a, b) = (self.heard, self.heard + step);
+            self.heard = b;
+            let i = self.beats.partition_point(|t| *t < a);
+            let beat = self.beats.get(i).is_some_and(|t| *t < b);
+            let period = if i + 1 < self.beats.len() { self.beats[i + 1] - self.beats[i] } else { 0.5 };
+            // The second and the fourth are where a snare would be.
+            out.push(Heard { beat, snap: beat && i % 2 == 1, low: 0., period: period.clamp(0.2, 1.) as f32, silent: false });
+        }
+        out
+    }
+}
+
 // One tracker, looking between so many beats a minute.
 struct Track { beats: *mut Beats, since: f64, due: VecDeque<(f64, f32)>, last: f64, gaps: VecDeque<(f64, f32)>, hits: VecDeque<(f64, f32)> }
 
@@ -276,6 +301,19 @@ pub mod tests {
     }
     #[test]
     fn beats_fall_on_the_kicks() { for bpm in [90., 110., 128., 150., 174.] { check(bpm, true); } }
+    #[test]
+    fn beats_of_a_score_fall_where_it_says_each_once() {
+        let beats: Vec<f64> = (0..40).map(|i| 0.03 + i as f64 * 0.375).collect();
+        let mut s = Score::new(beats, 3.);
+        let (mut n, mut last) = (0, 2.);
+        for i in 1..=1000 { // ten seconds, unevenly
+            let now = 3. + i as f64 * 0.01 + if i % 3 == 0 { 0.004 } else { 0. };
+            for h in s.until(now) { assert!(!h.silent && (h.period - 0.375).abs() < 1e-3); if h.beat { n += 1; assert!(now - last > 0.3); last = now; } }
+        }
+        assert_eq!(n, 27); // from 3.03 to 12.78
+        assert!(s.until(60.).iter().all(|h| !h.beat)); // past the end
+        assert!(Score::new(vec![], 0.).until(1.).iter().all(|h| !h.beat && !h.silent));
+    }
     // Below 80 a minute there are two beats to a kick, one of them on it.
     #[test]
     fn slow_songs_count_double() {

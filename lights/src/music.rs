@@ -3,11 +3,13 @@
 // how many of them to a thousand seconds, four bytes each, then the pictures (red,
 // green, blue and one that is not used). A cover is a clip of one. With a width of 0
 // it is no clip but the tempo of the song: from and to, in beats to a thousand
-// minutes, and a 0; or, with a 1 at the end, look.rs. The tracker alone may take 196 for 98 or 131.
+// minutes, and a 0; or, with a 1 at the end, look.rs; or, with a 2, the beats of a song
+// that plays somewhere else: how many, how far the song is, and then each of them, all in
+// thousandths of a second; with a 3 it plays here again. The tracker alone may take 196 for 98 or 131.
 //
 // A film is shown as it is, brighter and darker with the beat. Of a cover only the
 // colours are taken, and the lights make their own show of them (show.rs).
-use crate::{average, centres, ear::RANGE, front, look, palette, show::Show, tone::Tone, Board, Spot, View, R};
+use crate::{average, centres, ear::{Score, RANGE}, front, look, palette, show::Show, tone::Tone, Board, Spot, View, R};
 use std::io::Read;
 use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,7 +19,7 @@ const SEAM: f32 = 0.4;  // from the end of a film to its beginning
 
 pub struct Clip { w: usize, h: usize, n: usize, fps: f32, data: Vec<u8> }
 
-pub enum Word { Clip(Clip), Tempo((f32, f32)), Look }
+pub enum Word { Clip(Clip), Tempo((f32, f32)), Look, Score(Option<Score>) }
 
 impl Word {
     pub fn read(from: &mut impl Read) -> R<Self> {
@@ -26,6 +28,14 @@ impl Word {
         let head = [0, 4, 8, 12].map(|i| u32::from_le_bytes(head[i..i + 4].try_into().unwrap()) as usize);
         if head[0] > 0 { return Clip::read(head, from).map(Word::Clip); }
         if head[3] == 1 { look::set(head[1], head[2]); return Ok(Word::Look); }
+        if head[3] == 3 { return Ok(Word::Score(None)); }
+        if head[3] == 2 {
+            if head[1] > 20000 { return Err("too many beats".into()); }
+            let mut b = vec![0u8; head[1] * 4];
+            from.read_exact(&mut b)?;
+            let beats = b.chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap()) as f64 / 1000.).collect();
+            return Ok(Word::Score(Some(Score::new(beats, head[2] as f64 / 1000.))));
+        }
         // The tracker has room for 40 to 240 and no more.
         let (a, b) = ((head[1] as f32 / 1000.).max(40.), (head[2] as f32 / 1000.).min(240.));
         Ok(Word::Tempo(if b >= a * 1.05 { (a, b) } else { RANGE }))
@@ -134,6 +144,7 @@ pub unsafe fn run(test: bool) -> R<()> {
         while let Ok(w) = rx.try_recv() {
             match w {
                 Word::Look => {}
+                Word::Score(s) => if let Ok(mut show) = show.lock() { show.score = s; },
                 Word::Tempo(r) => if let Ok(mut s) = show.lock() { s.tempo = r; },
                 Word::Clip(c) => {
                     if let Ok(mut s) = show.lock() { s.cover(c.colors()); }
@@ -177,6 +188,14 @@ mod tests {
         let blue = |c: &[f32]| c[2] > 0.05 && c[2] > 5. * c[0];
         assert!(red(&keys[..3]) && blue(&keys[13 * 3..][..3]), "{:?} {:?}", &keys[..3], &keys[39..42]);
         assert!(blue(&rim[..3]) && red(&rim[53 * 3..]), "{:?} {:?}", &rim[..3], &rim[159..]); // the strip begins on the right
+    }
+    #[test]
+    fn a_song_that_plays_elsewhere_comes_with_its_beats() {
+        let mut d: Vec<u8> = [0u32, 2, 1500, 2, 1000, 1400, 0, 0, 0, 3].iter().flat_map(|v| v.to_le_bytes()).collect();
+        d.extend([0u32, 0].iter().flat_map(|v| v.to_le_bytes()));
+        let mut d = &d[..];
+        assert!(matches!(Word::read(&mut d), Ok(Word::Score(Some(_)))));
+        assert!(matches!(Word::read(&mut d), Ok(Word::Score(None))));
     }
     #[test]
     fn how_they_look_can_be_changed_between_songs() {

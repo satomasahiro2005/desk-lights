@@ -13,6 +13,7 @@
   const SIDE = 128;
   let on = LocalStorage.get("lights:on") !== "no";
   let line = null, turn = 0;
+  let beats = { uri: "", at: [] };
   let said = {};                 // what the server has been told: the song, and whether it plays
 
   const say = (what) => fetch(AT, { method: "POST", mode: "no-cors", body: JSON.stringify(what) }).catch(() => {});
@@ -49,8 +50,9 @@
   }
 
   // Between how many beats a minute the song is, by Spotify's own analysis of it, or
-  // null. A slow one is counted double.
+  // null, and when each beat falls, in milliseconds. A slow one is counted double.
   async function tempo(item) {
+    beats = { uri: item && item.uri, at: [] };
     if (!/^spotify:track:/.test((item && item.uri) || "") || !Spicetify.getAudioData) return null;
     try {
       const a = await Promise.race([Spicetify.getAudioData(item.uri), new Promise((_, no) => setTimeout(no, 8000))]);
@@ -60,12 +62,18 @@
       let by = 1;
       while (at(0.5) * by < 80) by *= 2;
       while (at(0.5) * by > 240) by /= 2;
+      if (player._state.item && player._state.item.uri === item.uri) {
+        const all = a.beats.flatMap((b) => Array.from({ length: Math.max(1, by) }, (_, i) => Math.round(1000 * (b.start + b.duration * i / Math.max(1, by)))));
+        beats.at = by < 1 ? all.filter((_, i) => i % (1 / by) === 0) : all;
+      }
       const [low, high] = [at(0.05) * by * 0.94, at(0.95) * by * 1.06].map((v) => Math.min(240, Math.max(40, v)));
       return high < low * 1.8 ? [low, high] : null;
     } catch (e) { return null; }
   }
 
   const playing = () => player._state.isPaused === false;
+  // The device it plays on, when that is not this computer: then there is nothing to hear.
+  const away = () => { const d = now(() => Spicetify.Platform.ConnectAPI.getState().activeDevice); return d && d.isLocal === false ? d : null; };
 
   // The cover at once, the film when there turns out to be one.
   async function song(item) {
@@ -88,7 +96,7 @@
     const volume = now(() => api._volume);
     return {
       title: (item && item.name) || m.title || "", artist: ((item && item.artists) || []).map((a) => a.name).join(", ") || m.artist_name || "",
-      art: String(m.image_url || "").replace(/^spotify:image:/, "https://i.scdn.co/image/"), volume: typeof volume === "number" ? volume : null,
+      art: String(m.image_url || "").replace(/^spotify:image:/, "https://i.scdn.co/image/"), volume: typeof volume === "number" ? volume : null, device: (away() || {}).name || "",
     };
   }
 
@@ -99,6 +107,12 @@
     const about = shown(item), text = JSON.stringify(about);
     if (text !== said.about) { said.about = text; say({ now: about }); }
     if (on !== said.on) { said.on = on; say({ on }); }
+    const s = player._state, there = !!away(), start = s.timestamp - s.positionAsOfTimestamp;
+    const has = beats.uri === (item && item.uri) ? beats.at.length : 0;
+    if (there ? !said.there || Math.abs(start - said.start) > 80 || has !== said.has : said.there) {
+      Object.assign(said, { there, start, has });
+      say({ score: there ? { start, beats: has ? beats.at : [] } : null });
+    }
     if (item && item.uri && item.uri !== said.uri) {
       Object.assign(said, { uri: item.uri, playing: plays });
       song(item).catch((e) => say({ trouble: String((e && e.stack) || e) }));

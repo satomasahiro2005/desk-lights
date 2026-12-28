@@ -64,8 +64,9 @@ pub unsafe fn party(mut f: Option<Front>, film: &Mutex<Vec<f32>>, show: &Mutex<S
         // Nothing comes while nothing plays; that is silence too.
         if !v.is_empty() { heard = Instant::now(); }
         else if heard.elapsed() > Duration::from_millis(60) { v.resize((0.03 * HZ) as usize, 0.); heard += Duration::from_millis(30); }
-        let all = ear.hear(&v);
+        let mut all = ear.hear(&v);
         v.clear();
+        if let Some(s) = show.lock().map_err(|_| "show")?.score.as_mut() { all = s.hear(); }
         if !all.is_empty() {
             let film = film.lock().map(|f| f.clone()).unwrap_or_default();
             let lights = {

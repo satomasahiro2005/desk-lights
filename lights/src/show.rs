@@ -64,12 +64,13 @@ pub struct Show {
     colors: Cover, paint: f32, clock: f32, waits: Vec<usize>, family: usize, before: usize, turned: f32, left: f32,
     flow: VecDeque<Color>, went: f32, moved: f32, phase: f32, count: i32,
     hard: bool, // the whole strip jumps on the beat, not only what runs
+    pub score: Option<crate::ear::Score>, // instead of listening
     pub tempo: (f32, f32), // between how many beats a minute to listen for
 }
 
 impl Show {
     pub fn new() -> Self {
-        Show { look: 0, beats: 0, since: 9., period: 0.5, from: 0., side: 1., pulse: 0., wild: 0., on: 0., room: 0.5, gloom: 0., flares: vec![], sparks: vec![], seed: 7, colors: vec![], paint: 0., clock: 0., waits: vec![], family: 0, before: 0, turned: 9., left: 0., flow: VecDeque::new(), went: 0., moved: 0., phase: 0., count: 0, hard: false, tempo: crate::ear::RANGE }
+        Show { look: 0, beats: 0, since: 9., period: 0.5, from: 0., side: 1., pulse: 0., wild: 0., on: 0., room: 0.5, gloom: 0., flares: vec![], sparks: vec![], seed: 7, colors: vec![], paint: 0., clock: 0., waits: vec![], family: 0, before: 0, turned: 9., left: 0., flow: VecDeque::new(), went: 0., moved: 0., phase: 0., count: 0, hard: false, score: None, tempo: crate::ear::RANGE }
     }
     pub fn bpm(&self) -> f32 { 60. / self.period }
     pub fn hard() -> Self { Show { hard: true, ..Self::new() } }
