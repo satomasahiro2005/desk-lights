@@ -1,7 +1,7 @@
 // A strip of WS2812 lights around the front of the computer, behind a small
 // board that takes colours over USB serial. It goes dark by itself when nothing
 // has come for a while, and holds the current down.
-use crate::{ear::{Ear, Tap, HOP, HZ}, show::Show, Spot, R};
+use crate::{ear::{Ear, Tap, HOP, HZ}, look, show::Show, Spot, R};
 use serialport::{SerialPort, SerialPortType};
 use std::io::{Read, Write};
 use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
@@ -34,7 +34,8 @@ impl Front {
     }
     // r, g, b of every light, linear, 0 to 1.
     pub fn show(&mut self, lin: &[f32]) -> R<()> {
-        let v: Vec<u8> = lin.iter().map(|v| (255. * self.gain * v).round() as u8).collect();
+        let gain = if look::strip() { self.gain * look::level() } else { 0. };
+        let v: Vec<u8> = lin.iter().map(|v| (255. * gain * v).round() as u8).collect();
         if v == self.last && self.sent.elapsed() < Duration::from_millis(500) { return Ok(()); }
         self.port.write_all(&frame(&v))?;
         self.last = v;

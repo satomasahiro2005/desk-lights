@@ -92,14 +92,14 @@ impl Show {
         self.from + self.side * 0.5 * e
     }
     pub fn hear(&mut self, h: &Heard, dt: f32, film: &[f32]) {
-        self.on = if h.silent { (self.on - dt / 0.8).max(0.) } else { (self.on + dt / 0.15).min(1.) };
+        self.on = if h.silent && crate::look::beat() { (self.on - dt / 0.8).max(0.) } else { (self.on + dt / 0.15).min(1.) };
         self.since += dt;
         self.clock = (self.clock + dt) % 36000.;
         self.turned += dt;
         self.paint = if self.colors.is_empty() { (self.paint - dt / 0.5).max(0.) } else { (self.paint + dt / 0.5).min(1.) };
         self.pulse = (self.pulse * (-dt / 0.16).exp()).max(h.low * h.low * 0.5);
         // With no beat for a while it is just the picture.
-        let want = if self.since < 2.2 { 1. } else { 0. };
+        let want = if self.since < 2.2 && crate::look::beat() { 1. } else { 0. };
         self.wild += (want - self.wild) * (1. - (-dt / if want > self.wild { 0.1 } else { 0.8 }).exp());
         // A bright picture gets less, slowly, so that the beat still shows on it.
         let full = film.iter().sum::<f32>() * 20. * 0.38;

@@ -3,11 +3,11 @@
 // how many of them to a thousand seconds, four bytes each, then the pictures (red,
 // green, blue and one that is not used). A cover is a clip of one. With a width of 0
 // it is no clip but the tempo of the song: from and to, in beats to a thousand
-// minutes, and a 0. The tracker alone may take 196 for 98 or 131.
+// minutes, and a 0; or, with a 1 at the end, look.rs. The tracker alone may take 196 for 98 or 131.
 //
 // A film is shown as it is, brighter and darker with the beat. Of a cover only the
 // colours are taken, and the lights make their own show of them (show.rs).
-use crate::{average, centres, ear::RANGE, front, palette, show::Show, tone::Tone, Board, Spot, View, R};
+use crate::{average, centres, ear::RANGE, front, look, palette, show::Show, tone::Tone, Board, Spot, View, R};
 use std::io::Read;
 use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,7 +17,7 @@ const SEAM: f32 = 0.4;  // from the end of a film to its beginning
 
 pub struct Clip { w: usize, h: usize, n: usize, fps: f32, data: Vec<u8> }
 
-pub enum Word { Clip(Clip), Tempo((f32, f32)) }
+pub enum Word { Clip(Clip), Tempo((f32, f32)), Look }
 
 impl Word {
     pub fn read(from: &mut impl Read) -> R<Self> {
@@ -25,10 +25,17 @@ impl Word {
         from.read_exact(&mut head)?;
         let head = [0, 4, 8, 12].map(|i| u32::from_le_bytes(head[i..i + 4].try_into().unwrap()) as usize);
         if head[0] > 0 { return Clip::read(head, from).map(Word::Clip); }
+        if head[3] == 1 { look::set(head[1], head[2]); return Ok(Word::Look); }
         // The tracker has room for 40 to 240 and no more.
         let (a, b) = ((head[1] as f32 / 1000.).max(40.), (head[2] as f32 / 1000.).min(240.));
         Ok(Word::Tempo(if b >= a * 1.05 { (a, b) } else { RANGE }))
     }
+}
+
+// For those that show something else: until stdin closes.
+pub fn listen() {
+    let mut from = std::io::stdin().lock();
+    while Word::read(&mut from).is_ok() {}
 }
 
 impl Clip {
@@ -110,7 +117,7 @@ pub unsafe fn run(test: bool) -> R<()> {
     });
     let strip = if test { None } else { front::Front::open() };
     let mut board = Board::new(!test);
-    if !test && strip.is_none() && board.missing() { return Err("no lights".into()); }
+    if !test && strip.is_none() && board.missing() && look::keys() { return Err("no lights".into()); }
     let (film, show) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(Show::hard())));
     let ear = {
         let (film, show, quit) = (film.clone(), show.clone(), quit.clone());
@@ -126,6 +133,7 @@ pub unsafe fn run(test: bool) -> R<()> {
         let t = start.elapsed().as_secs_f32();
         while let Ok(w) = rx.try_recv() {
             match w {
+                Word::Look => {}
                 Word::Tempo(r) => if let Ok(mut s) = show.lock() { s.tempo = r; },
                 Word::Clip(c) => {
                     if let Ok(mut s) = show.lock() { s.cover(c.colors()); }
@@ -169,6 +177,16 @@ mod tests {
         let blue = |c: &[f32]| c[2] > 0.05 && c[2] > 5. * c[0];
         assert!(red(&keys[..3]) && blue(&keys[13 * 3..][..3]), "{:?} {:?}", &keys[..3], &keys[39..42]);
         assert!(blue(&rim[..3]) && red(&rim[53 * 3..]), "{:?} {:?}", &rim[..3], &rim[159..]); // the strip begins on the right
+    }
+    #[test]
+    fn how_they_look_can_be_changed_between_songs() {
+        let mut d: Vec<u8> = [0u32, 50, 6, 1].iter().flat_map(|v| v.to_le_bytes()).collect();
+        d.extend([0u32, 100_000, 120_000, 0].iter().flat_map(|v| v.to_le_bytes()));
+        let mut d = &d[..];
+        assert!(matches!(Word::read(&mut d), Ok(Word::Look)));
+        assert!(!look::keys() && look::strip() && look::beat() && look::level() == 0.25);
+        look::set(100, 7);
+        assert!(matches!(Word::read(&mut d), Ok(Word::Tempo((100., 120.)))));
     }
     #[test]
     fn views_stay_inside() {

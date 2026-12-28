@@ -7,10 +7,10 @@ const SPOTIFY = "https://xpui.app.spotify.com";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The server with lights that only write down what they are to show.
-async function make(t, silent) {
-  const said = [], given = [];
-  const lights = { here: true, want: (...a) => { const s = a.join(" "); if (s !== said.at(-1)) said.push(s); }, show: (c) => given.push(c.length), beat: (r) => given.push(r), forget: () => given.push("forget") };
-  const server = serve({ lights, log() {}, silent });
+async function make(t, silent, look) {
+  const said = [], given = [], kept = [], worn = [];
+  const lights = { here: true, want: (...a) => { const s = a.join(" "); if (s !== said.at(-1)) said.push(s); }, show: (c) => given.push(c.length), beat: (r) => given.push(r), forget: () => given.push("forget"), wear: (v) => { worn.push(v); } };
+  const server = serve({ lights, log() {}, silent, look, keep: (v) => kept.push(v) });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const ask = (url, method, body, origin, keep) => new Promise((resolve, reject) => {
@@ -21,7 +21,7 @@ async function make(t, silent) {
     q.on("error", (e) => (keep ? 0 : reject(e)));
     q.end(body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body));
   });
-  return { said, given, video: (b, o) => ask("/video", "POST", b, o), spotify: (b, o = SPOTIFY) => ask("/spotify", "POST", b, o), line: () => ask("/spotify", "GET", undefined, SPOTIFY, true), ask };
+  return { port: server.address().port, said, given, kept, worn, control: async (b, o) => { const [code, text] = await ask("/control", b ? "POST" : "GET", b, o); return code === 200 ? JSON.parse(text) : code; }, video: (b, o) => ask("/video", "POST", b, o), spotify: (b, o = SPOTIFY) => ask("/spotify", "POST", b, o), line: () => ask("/spotify", "GET", undefined, SPOTIFY, true), ask };
 }
 
 test("a film goes before a song, unless it is paused", async (t) => {
@@ -79,4 +79,39 @@ test("nobody else has a say", async (t) => {
   }
   for (const b of ["5", "null", "[]", "{", ""]) { assert.strictEqual((await s.video(b))[0], 200); assert.strictEqual((await s.spotify(b))[0], 204); }
   assert.deepStrictEqual([...new Set(s.said)], [""]);
+});
+
+test("a remote changes how they look, and only that", async (t) => {
+  const s = await make(t, undefined, { level: 40, keys: "yes", beat: false, more: 1 });
+  assert.deepStrictEqual((await s.control()).look, { level: 40, keys: true, strip: true, beat: false });
+  await s.video({ window: "film", on: true });
+  assert.deepStrictEqual((await s.control({ look: { level: 700, strip: false, keys: 0 } })).look, { level: 100, keys: true, strip: false, beat: false });
+  assert.deepStrictEqual(s.kept, [{ level: 100, keys: true, strip: false, beat: false }]);
+  assert.deepStrictEqual(s.worn.at(-1), s.kept[0]);
+  await s.control({ look: { keys: false } });
+  await s.control({ look: { keys: true } });
+  assert.deepStrictEqual(s.said, ["window film", "", "window film"]);
+});
+
+test("a page on the web gets nothing from the remote's side", async (t) => {
+  const s = await make(t);
+  assert.strictEqual(await s.control(undefined, "https://example.org"), 403);
+  assert.strictEqual(await s.control({ look: { level: 1 } }, SPOTIFY), 403);
+  assert.strictEqual((await s.control()).look.level, 100);
+});
+
+test("what a remote asks of the song goes to Spotify", async (t) => {
+  const s = await make(t);
+  assert.strictEqual((await s.control({ spotify: { do: "next" } })).spotify, null);
+  let heard = "";
+  await new Promise((resolve) => http.get({ port: s.port, host: "127.0.0.1", path: "/spotify", headers: { origin: SPOTIFY } }, (r) => { r.setEncoding("utf8"); r.on("data", (d) => { heard += d; }); r.on("error", () => {}); resolve(); }));
+  await s.spotify({ playing: true, now: { title: "a", artist: "b", art: "https://i.scdn.co/image/1", volume: 0.5, more: 1 } });
+  assert.deepStrictEqual((await s.control()).spotify, { playing: true, lights: true, title: "a", artist: "b", art: "https://i.scdn.co/image/1", volume: 0.5 });
+  await s.control({ spotify: { do: "next", volume: 7, lights: false } });
+  await s.control({ spotify: { do: "format c:" } });
+  await wait(50);
+  assert.deepStrictEqual(heard.split("\n").filter((l) => l.startsWith("data:")), ['data: {"do":"next","volume":1,"lights":false}']);
+  await s.spotify({ on: false, now: { art: "https://example.org/x.png" } });
+  assert.strictEqual((await s.control()).spotify.art, "");
+  assert.deepStrictEqual(s.said, ["music", ""]);
 });

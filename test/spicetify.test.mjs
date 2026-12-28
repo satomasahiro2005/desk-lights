@@ -9,11 +9,12 @@ const track = (n) => ({ uri: "spotify:track:" + n, metadata: { image_url: "spoti
 
 // The extension in a Spotify that is only what it touches.
 async function make(t, state, early) {
-  const said = [], timers = [];
+  const said = [], timers = [], done = [];
   let update, buttons = 0;
   let line;
   class EventSource {
     static OPEN = 1; static CLOSED = 2;
+    addEventListener(k, f) { this.ask = (v) => f({ data: JSON.stringify(v) }); }
     constructor() { line = this; this.readyState = 0; setTimeout(() => this.open(), 5); }
     open() { this.readyState = 1; this.onopen(); }
     close() { this.readyState = 2; }
@@ -21,7 +22,7 @@ async function make(t, state, early) {
   const Spicetify = {
     Player: { data: null, origin: {}, isPlaying() { throw new Error("the first one never works"); }, addEventListener() {} },
     Playbar: { Button: class { constructor() { buttons++; } element = { setAttribute() {} }; } }, LocalStorage: { get: () => null, set() {} },
-    Platform: { PlayerAPI: { _state: state, _events: { addListener: (k, f) => { update = f; } } } },
+    Platform: { PlaybackAPI: { _volume: 0.5, async setVolume(v) { this._volume = v; } }, PlayerAPI: { skipToNext: async () => done.push("next"), skipToPrevious: async () => done.push("previous"), pause: async () => { done.push("pause"); state.isPaused = true; }, resume: async () => { done.push("resume"); state.isPaused = false; }, _state: state, _events: { addListener: (k, f) => { update = f; } } } },
     getAudioData: async () => ({ beats: Array(40).fill({ duration: 0.5 }) }),
     GraphQL: { Definitions: { canvas: 1 }, Request: async () => ({ data: { trackUnion: { canvas: null } } }) },
   };
@@ -37,7 +38,7 @@ async function make(t, state, early) {
   t.after(() => { timers.forEach(clearInterval); g.document.bar = {}; Object.assign(Spicetify, whole); });
   vm.runInNewContext(code, g);
   await wait(60);
-  return { said, Spicetify, update: () => update(), buttons: () => buttons, show: () => { g.document.bar = {}; }, reopen: () => line.open(), kinds: () => said.map((s) => Object.keys(s).join("+")) };
+  return { done, ask: (v) => line.ask(v), said, Spicetify, update: () => update(), buttons: () => buttons, show: () => { g.document.bar = {}; }, reopen: () => line.open(), kinds: () => said.map((s) => Object.keys(s).join("+")).filter((k) => k !== "now" && k !== "on") };
 }
 
 test("a song that is on from the start is told, before there is a window", async (t) => {
@@ -87,4 +88,19 @@ test("the tempo and the film come once Spicetify is ready", async (t) => {
 test("without a picture there is still a cover", async (t) => {
   const s = await make(t, { item: track("broken"), isPaused: false });
   assert.ok(s.kinds().includes("playing+cover"));
+});
+
+test("a remote is told what is on, and is done what it asks", async (t) => {
+  const s = await make(t, { item: { ...track("a"), name: "Song", artists: [{ name: "One" }, { name: "Two" }] }, isPaused: false });
+  assert.deepStrictEqual(s.said.filter((x) => x.now), [{ now: { title: "Song", artist: "One, Two", art: "https://i.scdn.co/image/a", volume: 0.5 } }]);
+  assert.deepStrictEqual(s.said.filter((x) => "on" in x), [{ on: true }]);
+  s.said.length = 0;
+  s.ask({ do: "toggle" }); await wait(20);
+  s.ask({ do: "toggle" }); await wait(20);
+  s.ask({ do: "next" }); s.ask({ do: "previous" }); s.ask({ volume: 0.2, lights: false });
+  await wait(80);
+  assert.deepStrictEqual(s.done, ["pause", "resume", "next", "previous"]);
+  assert.deepStrictEqual(s.said.filter((x) => "playing" in x), [{ playing: false }, { playing: true }]);
+  assert.strictEqual(s.said.find((x) => x.now).now.volume, 0.2);
+  assert.deepStrictEqual(s.said.filter((x) => "on" in x), [{ on: false }]);
 });

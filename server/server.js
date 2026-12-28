@@ -9,7 +9,13 @@
 //   POST /video    { window, paused, on } from a player, on every change and every few
 //                  seconds: the title of its window, "" once that is closed.
 //   GET  /spotify  held open by spicetify/lights.js for as long as Spotify is there
-//   POST /spotify  { playing, cover, film, tempo }, whichever of them has changed
+//   POST /spotify  { playing, cover, film, tempo, on, now }, whichever of them has changed
+//   GET  /control  what there is to see on a remote: how the lights look, and the song
+//   POST /control  { look: { level, keys, strip, beat } }, whichever of them is to change, or
+//                  { spotify: { do: "toggle" | "next" | "previous" } | { volume } | { lights } }
+//
+// /control is for a server elsewhere that has a page of its own, through something like
+//   tailscale serve --bg --tcp 8778 tcp://127.0.0.1:8778
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,15 +25,29 @@ import { Lights, clip, film } from "./lights.js";
 const PORT = 8778;
 const SPOTIFY = "https://xpui.app.spotify.com";
 
+const LOOK = { level: 100, keys: true, strip: true, beat: true };
+
+// Only what may be in it, over what there was.
+export function dressed(was, b) {
+  const to = { ...was };
+  for (const k of ["keys", "strip", "beat"]) if (typeof b[k] === "boolean") to[k] = b[k];
+  if (Number.isFinite(b.level)) to.level = Math.min(100, Math.max(1, Math.round(b.level)));
+  return to;
+}
+
+// look: how the lights looked the last time. keep: told when that changes.
 // silent: a player that says nothing for so many milliseconds is gone.
-export function serve({ lights, log, ffmpeg = "", silent = 15000 }) {
+export function serve({ lights, log, ffmpeg = "", silent = 15000, look = {}, keep = () => {} }) {
   const video = { window: "", paused: false, on: true, heard: 0 };
   // Between two songs, or while skipping, it may stop for a moment.
-  const spotify = { line: null, playing: false, stopped: 0, song: 0 };
+  const spotify = { line: null, playing: false, stopped: 0, song: 0, on: true, now: null };
+  look = dressed(LOOK, look);
+  lights.wear(look);
 
   function light() {
     const now = Date.now();
-    const music = spotify.line && (spotify.playing || now - spotify.stopped < 1500);
+    if (!look.keys && !look.strip) return lights.want("");
+    const music = spotify.line && spotify.on && (spotify.playing || now - spotify.stopped < 1500);
     const seen = video.window && video.on && now - video.heard < silent;
     if (seen && !(music && video.paused)) lights.want("window", video.window); else lights.want(music ? "music" : "");
   }
@@ -41,8 +61,32 @@ export function serve({ lights, log, ffmpeg = "", silent = 15000 }) {
     light();
   }
 
+  function control(b) {
+    if (b.look) {
+      look = dressed(look, Object(b.look));
+      lights.wear(look);
+      keep(look);
+      light();
+    }
+    const to = Object(b.spotify), ask = {};
+    if (["toggle", "next", "previous"].includes(to.do)) ask.do = to.do;
+    if (Number.isFinite(to.volume)) ask.volume = Math.min(1, Math.max(0, to.volume));
+    if (typeof to.lights === "boolean") ask.lights = to.lights;
+    if (spotify.line && Object.keys(ask).length) spotify.line.write("event: ask\ndata: " + JSON.stringify(ask) + "\n\n");
+  }
+
+  const seen = () => ({
+    lights: lights.here, look, shows: lights.source || "",
+    spotify: spotify.line ? { playing: spotify.playing, lights: spotify.on, ...spotify.now } : null,
+  });
+
   function song(b) {
-    log("SPOTIFY", ...Object.keys(b).map((k) => (["playing", "tempo", "trouble"].includes(k) ? k + "=" + JSON.stringify(b[k]) : k)));
+    if (typeof b.on === "boolean") spotify.on = b.on;
+    if (b.now && typeof b.now === "object") {
+      const { title, artist, art, volume } = b.now, line = (v) => String(v || "").slice(0, 300);
+      spotify.now = { title: line(title), artist: line(artist), art: /^https:\/\/[\w.-]+\.(scdn\.co|spotifycdn\.com)\//.test(art) ? art : "", volume: Number.isFinite(volume) ? volume : null };
+    }
+    if (Object.keys(b).some((k) => k !== "now")) log("SPOTIFY", ...Object.keys(b).map((k) => (["playing", "tempo", "trouble", "on"].includes(k) ? k + "=" + JSON.stringify(b[k]) : k)));
     if (typeof b.cover === "string") {
       spotify.song++;
       const c = clip(128, 128, 0, Buffer.from(b.cover, "base64"));
@@ -68,6 +112,12 @@ export function serve({ lights, log, ffmpeg = "", silent = 15000 }) {
       player(await body(req));
       return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ lights: lights.here }));
     }
+    // Nor does a server. A page that has had its name pointed here still says its name.
+    if (req.url === "/control" && !origin && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host || "")) {
+      if (req.method === "POST") control(await body(req));
+      else if (req.method !== "GET") return res.writeHead(405).end();
+      return res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(seen()));
+    }
     if (req.url !== "/spotify" || origin !== SPOTIFY) return res.writeHead(403).end();
     res.setHeader("access-control-allow-origin", SPOTIFY);
     if (req.method === "POST") { song(await body(req)); return res.writeHead(204).end(); }
@@ -79,7 +129,7 @@ export function serve({ lights, log, ffmpeg = "", silent = 15000 }) {
     lights.forget();
     res.on("close", () => {
       clearInterval(beat);
-      if (spotify.line === res) { spotify.line = null; spotify.playing = false; light(); }
+      if (spotify.line === res) { spotify.line = spotify.now = null; spotify.playing = false; light(); }
     });
   });
   server.on("close", () => clearInterval(watch));
@@ -106,7 +156,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   process.on("uncaughtException", (e) => { log("UNCAUGHT", String((e && e.stack) || e)); process.exit(1); });
   const ffmpeg = [path.join(E.LOCALAPPDATA, "Microsoft", "WinGet", "Links"), ...(E.PATH || "").split(path.delimiter)]
     .map((d) => path.join(d.replace(/"/g, ""), "ffmpeg.exe")).find((f) => fs.existsSync(f));
-  const server = serve({ lights: new Lights({ log }), log, ffmpeg });
+  const kept = path.join(data, "look.json");
+  let look = {};
+  try { look = Object(JSON.parse(fs.readFileSync(kept, "utf8"))); } catch (e) { /* as they come */ }
+  const keep = (v) => { try { fs.writeFileSync(kept, JSON.stringify(v)); } catch (e) { log("KEEP-FAIL", String(e)); } };
+  const server = serve({ lights: new Lights({ log }), log, ffmpeg, look, keep });
   server.on("error", (e) => { if (e.code !== "EADDRINUSE") log("SERVER-ERROR", String(e)); process.exit(e.code === "EADDRINUSE" ? 0 : 1); });
   server.listen(PORT, "127.0.0.1", () => log("LISTEN", PORT, "pid=" + process.pid, ...(process.argv[2] ? ["after exit", process.argv[2]] : [])));
 }

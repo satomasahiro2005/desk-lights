@@ -27,6 +27,13 @@ export function pace(range) {
   return word;
 }
 
+// How bright, 0 to 100, and what of them, as lights.exe takes it (lights/src/look.rs).
+export function look({ level, keys, strip, beat }) {
+  const word = Buffer.alloc(16);
+  [0, level, (keys ? 1 : 0) + (strip ? 2 : 0) + (beat ? 4 : 0), 1].forEach((v, i) => word.writeUInt32LE(v, i * 4));
+  return word;
+}
+
 // The film of a song. It is seven seconds or so, upright.
 export function film(ffmpeg, url) {
   return new Promise((resolve, reject) => {
@@ -38,7 +45,7 @@ export function film(ffmpeg, url) {
 export class Lights {
   // opts: { log, exe, before } - before: what comes ahead of the arguments, for the tests
   constructor({ log, exe = EXE, before = [] }) {
-    Object.assign(this, { log, exe, before, source: "", title: "", child: null, leaving: false, picture: null, tempo: null });
+    Object.assign(this, { log, exe, before, source: "", title: "", child: null, leaving: false, picture: null, tempo: null, style: null });
   }
 
   get here() { return fs.existsSync(this.exe); }
@@ -48,6 +55,12 @@ export class Lights {
     if (!this.here || (source === this.source && title === this.title)) return;
     [this.source, this.title] = [source, title];
     if (this.child) this.leave(); else this.start();
+  }
+
+  // How they are to look from now on, whatever they show.
+  wear(style) {
+    this.style = look(style);
+    if (this.child && !this.leaving) this.child.stdin.write(this.style);
   }
 
   leave() {
@@ -61,7 +74,10 @@ export class Lights {
   start() {
     if (!this.source) return;
     const music = this.source === "music";
-    const k = this.child = spawn(this.exe, [...this.before, ...(music ? ["-", "music"] : [this.title])], { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] });
+    const k = this.child = spawn(this.exe, [...this.before, ...(music ? ["-", "music"] : [this.title])], {
+      windowsHide: true, stdio: ["pipe", "ignore", "pipe"],
+      env: this.style ? { ...process.env, LIGHTS_LOOK: this.style.readUInt32LE(4) + " " + this.style.readUInt32LE(8) } : process.env,
+    });
     const gone = () => {
       if (this.child !== k) return;
       this.child = null;

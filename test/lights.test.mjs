@@ -79,3 +79,14 @@ test("two titles are two windows", async () => {
   await wait(500);
   assert.deepStrictEqual(lines(), ["start film", "end film 0", "start other", "end other 0"]);
 });
+
+test("how they look goes to the one that runs, and with the next from its start", async () => {
+  const l = make();
+  l.want("window", "film");
+  await wait(300);
+  l.wear({ level: 50, keys: true, strip: false, beat: true });
+  assert.deepStrictEqual([0, 4, 8, 12].map((i) => l.style.readUInt32LE(i)), [0, 50, 5, 1]);
+  l.want("");
+  await wait(600);
+  assert.deepStrictEqual(lines(), ["start film", "end film 16"]);
+});

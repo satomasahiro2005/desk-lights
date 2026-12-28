@@ -12,16 +12,17 @@
 //
 // Reads the window the way a screen recorder does, so it does not matter what
 // is in front of it, lets the GPU shrink the picture, and sends 84 colours.
-// Leaves when the window does or stdin closes, and puts the lights back.
+// Leaves when the window does or stdin closes, and puts the lights back. How bright and
+// which of them can be changed at any time (look.rs).
 // Needs the patched firmware (../firmware), and strip/ on the board for the strip.
 mod ear;
 mod front;
+mod look;
 mod music;
 mod palette;
 mod show;
 mod tone;
 use hidapi::{HidApi, HidDevice};
-use std::io::Read;
 use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::{factory, Interface, HSTRING};
@@ -152,10 +153,16 @@ pub struct Board { want: bool, keys: Option<Keys>, lost: Option<Keys>, again: In
 impl Board {
     pub fn new(want: bool) -> Self {
         let mut b = Board { want, keys: None, lost: None, again: Instant::now() + Duration::from_secs(3), held: Instant::now(), prev: vec![] };
-        if want { match Keys::open() { Ok(k) => b.keys = Some(k), Err(e) => eprintln!("no keyboard: {e}") } }
+        if want && look::keys() { match Keys::open() { Ok(k) => b.keys = Some(k), Err(e) => eprintln!("no keyboard: {e}") } }
         b
     }
     pub fn missing(&self) -> bool { self.keys.is_none() }
+    // Not wanted for now, so it gets its own lights back.
+    fn rest(&mut self) {
+        if let Some(k) = &mut self.keys { if let Err(e) = k.restore() { return self.drop_out(e); } }
+        self.keys = None;
+        self.prev.clear();
+    }
     fn drop_out(&mut self, e: Box<dyn std::error::Error>) {
         eprintln!("keyboard: {e}");
         self.lost = self.keys.take().or(self.lost.take());
@@ -169,6 +176,7 @@ impl Board {
     }
     // Every now and then between pictures.
     pub fn tick(&mut self) {
+        if !look::keys() { if self.keys.is_some() { self.rest(); } return; }
         if self.want && self.keys.is_none() && Instant::now() > self.again {
             self.again = Instant::now() + Duration::from_secs(3);
             if self.back() { self.prev.clear(); eprintln!("keyboard back"); }
@@ -186,7 +194,8 @@ impl Board {
     }
     // r, g, b of every key, linear, 0 to 1. Whether that is anything new.
     pub fn show(&mut self, lin: &[f32]) -> bool {
-        let byte = |v: f32| (255. * v).round() as u8;
+        let level = look::level();
+        let byte = |v: f32| (255. * v * level).round() as u8;
         let v: Vec<u8> = lin.chunks(3).flat_map(|c| [byte(c[1]), byte(c[0]), byte(c[2])]).collect(); // the keyboard takes green first
         let new = v != self.prev;
         self.prev = v;
@@ -333,14 +342,14 @@ unsafe fn run() -> R<()> {
     let title = std::env::args().nth(1).ok_or("which window?")?;
     let only = std::env::args().nth(2);
     let test = only.as_deref() == Some("test"); // says what it would send, touches no lights
+    look::begin();
     RoInitialize(RO_INIT_MULTITHREADED)?;
     if only.as_deref() == Some("music") { return music::run(std::env::args().nth(3).is_some()); }
     if only.as_deref() == Some("party") {
         let quit = Arc::new(AtomicBool::new(false));
         let q = quit.clone();
         std::thread::spawn(move || {
-            let mut b = [0u8; 64];
-            while matches!(std::io::stdin().read(&mut b), Ok(n) if n > 0) {}
+            music::listen();
             q.store(true, Ordering::Relaxed);
         });
         return front::party(Some(front::Front::open().ok_or("no strip")?), &Mutex::new(front::wheel()), &Mutex::new(show::Show::new()), &quit, false);
@@ -368,15 +377,14 @@ unsafe fn run() -> R<()> {
     let quit = Arc::new(AtomicBool::new(false));
     let q = quit.clone();
     std::thread::spawn(move || {
-        let mut b = [0u8; 64];
-        while matches!(std::io::stdin().read(&mut b), Ok(n) if n > 0) {}
+        music::listen();
         q.store(true, Ordering::Relaxed);
         let _ = tx2.try_send(());
     });
 
     let mut front = if test { None } else { front::Front::open() };
     let mut board = Board::new(!test && only.as_deref() != Some("front"));
-    if !test && front.is_none() && board.missing() { return Err("no lights".into()); }
+    if !test && front.is_none() && board.missing() && look::keys() { return Err("no lights".into()); }
     let done = Arc::new(AtomicBool::new(false));
     let film = Arc::new(Mutex::new(vec![]));
     let show = if only.as_deref() == Some("film") { None } else { front.take() }.map(|f| {

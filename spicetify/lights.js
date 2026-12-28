@@ -82,12 +82,25 @@
     if (url && !gone()) say({ film: url });
   }
 
+  // What a remote shows of it.
+  function shown(item) {
+    const m = (item && item.metadata) || {}, api = Spicetify.Platform.PlaybackAPI;
+    const volume = now(() => api._volume);
+    return {
+      title: (item && item.name) || m.title || "", artist: ((item && item.artists) || []).map((a) => a.name).join(", ") || m.artist_name || "",
+      art: String(m.image_url || "").replace(/^spotify:image:/, "https://i.scdn.co/image/"), volume: typeof volume === "number" ? volume : null,
+    };
+  }
+
   // Also looks for itself, in case it is not told.
   function look() {
     if (!line || line.readyState !== EventSource.OPEN) return;
     const { item } = player._state, plays = playing();
+    const about = shown(item), text = JSON.stringify(about);
+    if (text !== said.about) { said.about = text; say({ now: about }); }
+    if (on !== said.on) { said.on = on; say({ on }); }
     if (item && item.uri && item.uri !== said.uri) {
-      said = { uri: item.uri, playing: plays };
+      Object.assign(said, { uri: item.uri, playing: plays });
       song(item).catch((e) => say({ trouble: String((e && e.stack) || e) }));
     } else if (plays !== said.playing) {
       said.playing = plays;
@@ -95,11 +108,30 @@
     }
   }
 
+  let button = null;
+  function light(to) {
+    on = to;
+    LocalStorage.set("lights:on", on ? "yes" : "no");
+    if (button) button.active = on;
+    look();
+  }
+
+  // Somebody at a remote.
+  async function asked({ do: what, volume, lights }) {
+    if (typeof lights === "boolean") light(lights);
+    if (typeof volume === "number") await Spicetify.Platform.PlaybackAPI.setVolume(volume);
+    if (what === "next") await player.skipToNext();
+    if (what === "previous") await player.skipToPrevious();
+    if (what === "toggle") await (playing() ? player.pause() : player.resume());
+    look();
+  }
+
   // For as long as this is open the server knows that Spotify is there.
   function open() {
-    if (!on || line) return;
+    if (line) return;
     const l = line = new EventSource(AT);
     l.onopen = () => { said = {}; look(); };
+    l.addEventListener("ask", (e) => { asked(JSON.parse(e.data)).catch((x) => say({ trouble: String((x && x.stack) || x) })); });
     l.onerror = () => {
       if (l.readyState !== EventSource.CLOSED || line !== l) return; // it tries again by itself
       line = null;
@@ -116,14 +148,7 @@
   const ja = String(Spicetify.Locale && Spicetify.Locale.getLocale && Spicetify.Locale.getLocale()).startsWith("ja");
   const icon = '<svg role="img" height="16" width="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1a5 5 0 0 0-3 9v1.75c0 .4.35.75.75.75h4.5c.4 0 .75-.35.75-.75V10a5 5 0 0 0-3-9zm0 1.5a3.5 3.5 0 0 1 1.8 6.5l-.3.2V11h-3V9.2l-.3-.2A3.5 3.5 0 0 1 8 2.5zM6 13.5h4V14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1z"/></svg>';
   const name = ja ? "ライト" : "Lights";
-  const button = new Spicetify.Playbar.Button(name, icon, (b) => {
-    on = !on;
-    LocalStorage.set("lights:on", on ? "yes" : "no");
-    b.active = on;
-    if (on) return open();
-    if (line) line.close();
-    line = null;
-  }, false, on);
+  button = new Spicetify.Playbar.Button(name, icon, () => light(!on), false, on);
   button.element.setAttribute("aria-label", name);
 
 })();
