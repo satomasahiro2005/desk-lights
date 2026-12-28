@@ -42,6 +42,7 @@ export function serve({ lights, log, ffmpeg = "", silent = 15000 }) {
   }
 
   function song(b) {
+    log("SPOTIFY", ...Object.keys(b).map((k) => (["playing", "tempo", "trouble"].includes(k) ? k + "=" + JSON.stringify(b[k]) : k)));
     if (typeof b.cover === "string") {
       spotify.song++;
       const c = clip(128, 128, 0, Buffer.from(b.cover, "base64"));
@@ -75,6 +76,7 @@ export function serve({ lights, log, ffmpeg = "", silent = 15000 }) {
     res.write(": \n\n");
     const beat = setInterval(() => res.write(": \n\n"), 25000);
     spotify.line = res;
+    lights.forget();
     res.on("close", () => {
       clearInterval(beat);
       if (spotify.line === res) { spotify.line = null; spotify.playing = false; light(); }

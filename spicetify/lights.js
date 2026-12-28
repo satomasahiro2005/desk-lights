@@ -2,14 +2,18 @@
 // and the strip of lights, in time with the music. A Spicetify extension: it tells
 // the server (server/server.js), which lights them.
 (async function lights() {
-  while (!(window.Spicetify && Spicetify.Player && Spicetify.Player.addEventListener && Spicetify.Playbar && Spicetify.LocalStorage && Spicetify.Platform)) {
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  const { Player, LocalStorage, GraphQL } = Spicetify;
+  // Spicetify puts another Player and another GraphQL in place of the first ones while it
+  // starts, and those never hear of a song. So nothing of it is kept here but what is
+  // Spotify's own: the player behind them, which is there first.
+  const now = (there) => { try { return there(); } catch (e) { return null; } };
+  const until = async (there) => { for (let v; ;) { v = now(there); if (v) return v; await new Promise((r) => setTimeout(r, 200)); } };
+  const player = await until(() => Spicetify.LocalStorage && Spicetify.Platform.PlayerAPI._state && Spicetify.Platform.PlayerAPI);
+  const { LocalStorage } = Spicetify;
   const AT = "http://127.0.0.1:8778/spotify";
   const SIDE = 128;
   let on = LocalStorage.get("lights:on") !== "no";
   let line = null, turn = 0;
+  let said = {};                 // what the server has been told: the song, and whether it plays
 
   const say = (what) => fetch(AT, { method: "POST", mode: "no-cors", body: JSON.stringify(what) }).catch(() => {});
 
@@ -25,8 +29,7 @@
       try {
         const im = new Image();
         im.crossOrigin = "anonymous";
-        im.src = at;
-        await im.decode();
+        await new Promise((yes, no) => { im.onload = yes; im.onerror = no; setTimeout(no, 8000); im.src = at; });
         x.drawImage(im, 0, 0, SIDE, SIDE);
       } catch (e) { /* white */ }
     }
@@ -37,8 +40,9 @@
   }
 
   async function film(item) {
-    if (!/^spotify:track:/.test((item && item.uri) || "") || !GraphQL || !GraphQL.Definitions || !GraphQL.Definitions.canvas) return "";
+    if (!/^spotify:track:/.test((item && item.uri) || "")) return "";
     try {
+      const { GraphQL } = Spicetify;
       const r = await GraphQL.Request(GraphQL.Definitions.canvas, { uri: item.uri, trackUri: item.uri });
       return (r.data.trackUnion.canvas || {}).url || "";
     } catch (e) { return ""; }
@@ -61,25 +65,41 @@
     } catch (e) { return null; }
   }
 
+  const playing = () => player._state.isPaused === false;
+
   // The cover at once, the film when there turns out to be one.
-  async function song() {
-    if (!line) return;
-    const mine = ++turn, item = Player.data && Player.data.item;
-    if (!item) return;
-    const later = film(item);
-    tempo(item).then((r) => { if (mine === turn) say({ tempo: r }); });
+  async function song(item) {
+    const mine = ++turn, gone = () => mine !== turn;
+    // These two are Spicetify's, and not there yet when Spotify has only just started.
+    const [counts, films] = [() => Spicetify.Player.origin && Spicetify.getAudioData, () => Spicetify.GraphQL.Definitions.canvas && Spicetify.GraphQL.Request];
+    if (!now(counts)) say({ tempo: null });
+    until(() => gone() || now(counts)).then(() => (gone() ? null : tempo(item))).then((r) => { if (!gone()) say({ tempo: r }); });
+    const later = until(() => gone() || now(films)).then(() => (gone() ? "" : film(item)));
     const c = await cover(item);
-    if (mine !== turn) return;
-    await say({ playing: Player.isPlaying(), cover: c });
+    if (gone()) return;
+    await say({ playing: playing(), cover: c });
     const url = await later;
-    if (url && mine === turn) say({ film: url });
+    if (url && !gone()) say({ film: url });
+  }
+
+  // Also looks for itself, in case it is not told.
+  function look() {
+    if (!line || line.readyState !== EventSource.OPEN) return;
+    const { item } = player._state, plays = playing();
+    if (item && item.uri && item.uri !== said.uri) {
+      said = { uri: item.uri, playing: plays };
+      song(item).catch((e) => say({ trouble: String((e && e.stack) || e) }));
+    } else if (plays !== said.playing) {
+      said.playing = plays;
+      say({ playing: plays });
+    }
   }
 
   // For as long as this is open the server knows that Spotify is there.
   function open() {
     if (!on || line) return;
     const l = line = new EventSource(AT);
-    l.onopen = song;
+    l.onopen = () => { said = {}; look(); };
     l.onerror = () => {
       if (l.readyState !== EventSource.CLOSED || line !== l) return; // it tries again by itself
       line = null;
@@ -87,6 +107,12 @@
     };
   }
 
+  if (player._events && player._events.addListener) player._events.addListener("update", look);
+  setInterval(look, 1000);
+  open();
+
+  // The bar it goes into comes later, and only once Spotify is to be seen.
+  await until(() => Spicetify.Playbar.Button && document.querySelector(".main-nowPlayingBar-container, [data-testid=now-playing-bar]"));
   const ja = String(Spicetify.Locale && Spicetify.Locale.getLocale && Spicetify.Locale.getLocale()).startsWith("ja");
   const icon = '<svg role="img" height="16" width="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1a5 5 0 0 0-3 9v1.75c0 .4.35.75.75.75h4.5c.4 0 .75-.35.75-.75V10a5 5 0 0 0-3-9zm0 1.5a3.5 3.5 0 0 1 1.8 6.5l-.3.2V11h-3V9.2l-.3-.2A3.5 3.5 0 0 1 8 2.5zM6 13.5h4V14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1z"/></svg>';
   const name = ja ? "ライト" : "Lights";
@@ -100,7 +126,4 @@
   }, false, on);
   button.element.setAttribute("aria-label", name);
 
-  Player.addEventListener("songchange", song);
-  Player.addEventListener("onplaypause", () => { if (line) say({ playing: Player.isPlaying() }); });
-  open();
 })();

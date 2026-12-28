@@ -9,7 +9,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // The server with lights that only write down what they are to show.
 async function make(t, silent) {
   const said = [], given = [];
-  const lights = { here: true, want: (...a) => { const s = a.join(" "); if (s !== said.at(-1)) said.push(s); }, show: (c) => given.push(c.length), beat: (r) => given.push(r) };
+  const lights = { here: true, want: (...a) => { const s = a.join(" "); if (s !== said.at(-1)) said.push(s); }, show: (c) => given.push(c.length), beat: (r) => given.push(r), forget: () => given.push("forget") };
   const server = serve({ lights, log() {}, silent });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -67,6 +67,8 @@ test("covers and tempos are passed on", async (t) => {
   await s.spotify({ cover: Buffer.alloc(128 * 128 * 4).toString("base64"), tempo: [90, 100] });
   await s.spotify({ cover: "AAAA" });
   assert.deepStrictEqual(s.given, [16 + 128 * 128 * 4, [90, 100]]);
+  await s.line();
+  assert.strictEqual(s.given.at(-1), "forget");
 });
 
 test("nobody else has a say", async (t) => {

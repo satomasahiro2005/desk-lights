@@ -83,6 +83,9 @@ export class Lights {
     else if (!this.leaving) this.child.stdin.write(picture);
   }
 
+  // Spotify is new here, so the last song says nothing about this one.
+  forget() { this.picture = this.tempo = null; }
+
   beat(range) {
     this.tempo = pace(range);
     if (this.source === "music" && this.child && !this.leaving) this.child.stdin.write(this.tempo);
