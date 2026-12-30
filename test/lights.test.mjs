@@ -84,8 +84,8 @@ test("how they look goes to the one that runs, and with the next from its start"
   const l = make();
   l.want("window", "film");
   await wait(300);
-  l.wear({ level: 50, keys: true, strip: false, bar: true, beat: true });
-  assert.deepStrictEqual([0, 4, 8, 12].map((i) => l.style.readUInt32LE(i)), [0, 50, 13, 1]);
+  l.wear({ level: 50, white: 40, keys: true, strip: false, bar: true, beat: true });
+  assert.deepStrictEqual([0, 4, 8, 12].map((i) => l.style.readUInt32LE(i)), [0, 50, 13 + 40 * 256, 1]);
   l.want("");
   await wait(600);
   assert.deepStrictEqual(lines(), ["start film", "end film 16"]);

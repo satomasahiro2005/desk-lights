@@ -27,10 +27,11 @@ export function pace(range) {
   return word;
 }
 
-// How bright, 0 to 100, and what of them, as lights.exe takes it (lights/src/look.rs).
-export function look({ level, keys, strip, beat, bar }) {
+// How bright, 0 to 100, what of them, and how much of its white the stage light uses, 0 to
+// 100, as lights.exe takes it (lights/src/look.rs).
+export function look({ level, keys, strip, beat, bar, white }) {
   const word = Buffer.alloc(16);
-  [0, level, (keys ? 1 : 0) + (strip ? 2 : 0) + (beat ? 4 : 0) + (bar ? 8 : 0), 1].forEach((v, i) => word.writeUInt32LE(v, i * 4));
+  [0, level, (keys ? 1 : 0) + (strip ? 2 : 0) + (beat ? 4 : 0) + (bar ? 8 : 0) + white * 256, 1].forEach((v, i) => word.writeUInt32LE(v, i * 4));
   return word;
 }
 

@@ -11,7 +11,7 @@
 //   GET  /spotify  held open by spicetify/lights.js for as long as Spotify is there
 //   POST /spotify  { playing, cover, film, tempo, score, on, now }, whichever of them has changed
 //   GET  /control  what there is to see on a remote: how the lights look, and the song
-//   POST /control  { look: { level, keys, strip, bar, beat } }, whichever of them is to change, or
+//   POST /control  { look: { level, white, keys, strip, bar, beat } }, whichever of them is to change, or
 //                  { spotify: { do: "toggle" | "next" | "previous" } | { volume } | { lights } }
 //   GET  /view     a page that draws the lights as they are now (view.html), from /view/live
 //
@@ -27,13 +27,13 @@ const PORT = 8778;
 const PAGE = fileURLToPath(new URL("view.html", import.meta.url));
 const SPOTIFY = "https://xpui.app.spotify.com";
 
-const LOOK = { level: 100, keys: true, strip: true, bar: true, beat: true };
+const LOOK = { level: 100, white: 100, keys: true, strip: true, bar: true, beat: true };
 
 // Only what may be in it, over what there was.
 export function dressed(was, b) {
   const to = { ...was };
   for (const k of ["keys", "strip", "bar", "beat"]) if (typeof b[k] === "boolean") to[k] = b[k];
-  if (Number.isFinite(b.level)) to.level = Math.min(100, Math.max(1, Math.round(b.level)));
+  for (const [k, least] of [["level", 1], ["white", 0]]) if (Number.isFinite(b[k])) to[k] = Math.min(100, Math.max(least, Math.round(b[k])));
   return to;
 }
 

@@ -208,7 +208,7 @@ mod tests {
         let mut d = &d[..];
         assert!(matches!(Word::read(&mut d), Ok(Word::Look)));
         assert!(!look::keys() && look::strip() && look::beat() && look::level() == 0.25);
-        look::set(100, 15);
+        look::set(100, 15 + (100 << 8));
         assert!(matches!(Word::read(&mut d), Ok(Word::Tempo((100., 120.)))));
     }
     #[test]

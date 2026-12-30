@@ -83,10 +83,10 @@ test("nobody else has a say", async (t) => {
 
 test("a remote changes how they look, and only that", async (t) => {
   const s = await make(t, undefined, { level: 40, keys: "yes", beat: false, more: 1 });
-  assert.deepStrictEqual((await s.control()).look, { level: 40, keys: true, strip: true, bar: true, beat: false });
+  assert.deepStrictEqual((await s.control()).look, { level: 40, white: 100, keys: true, strip: true, bar: true, beat: false });
   await s.video({ window: "film", on: true });
-  assert.deepStrictEqual((await s.control({ look: { level: 700, strip: false, keys: 0, bar: false } })).look, { level: 100, keys: true, strip: false, bar: false, beat: false });
-  assert.deepStrictEqual(s.kept, [{ level: 100, keys: true, strip: false, bar: false, beat: false }]);
+  assert.deepStrictEqual((await s.control({ look: { level: 700, white: -3, strip: false, keys: 0, bar: false } })).look, { level: 100, white: 0, keys: true, strip: false, bar: false, beat: false });
+  assert.deepStrictEqual(s.kept, [{ level: 100, white: 0, keys: true, strip: false, bar: false, beat: false }]);
   assert.deepStrictEqual(s.worn.at(-1), s.kept[0]);
   await s.control({ look: { keys: false } });
   await s.control({ look: { keys: true } });

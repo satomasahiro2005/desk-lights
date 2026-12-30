@@ -26,8 +26,10 @@ impl Bar {
     }
     // r, g, b of every part from the left, linear, 0 to 1.
     pub fn show(&self, lin: &[f32]) {
-        view::put(view::BAR, lin);
-        if let Ok(mut w) = self.want.lock() { *w = channels(lin, look::level()); }
+        let v = parts(lin, look::white());
+        view::put(view::BAR, &v.iter().flat_map(|[r, g, b, w]| [r + w, g + w, b + w]).collect::<Vec<_>>());
+        let level = look::level();
+        if let Ok(mut to) = self.want.lock() { *to = v.iter().flatten().map(|v| (255. * level * v).round() as u8).collect(); }
     }
 }
 
@@ -69,11 +71,12 @@ fn run(mut port: Option<Box<dyn SerialPort>>, want: &Mutex<Vec<u8>>, quit: &Atom
     if let Some(mut p) = port { let _ = p.write_all(&off); }
 }
 
-// What is in all three of them is white, and it has a light for that.
-fn channels(lin: &[f32], gain: f32) -> Vec<u8> {
-    lin.chunks(3).flat_map(|c| {
+// What is in all three of them is white, and it has a light for that, which is stronger
+// than the others. white: how much of it to use.
+fn parts(lin: &[f32], white: f32) -> Vec<[f32; 4]> {
+    lin.chunks(3).map(|c| {
         let w = c[0].min(c[1]).min(c[2]);
-        [c[0] - w, c[1] - w, c[2] - w, w].map(|v| (255. * gain * v).round() as u8)
+        [c[0] - w, c[1] - w, c[2] - w, w * white]
     }).collect()
 }
 
@@ -94,7 +97,7 @@ mod tests {
     use super::*;
     #[test]
     fn white_has_its_own_light() {
-        assert_eq!(channels(&[1., 0., 0., 1., 1., 1., 0.6, 0.2, 0.4], 1.), [255, 0, 0, 0, 0, 0, 0, 255, 102, 0, 51, 51]);
+        assert_eq!(parts(&[1., 0., 0., 1., 1., 1., 0.75, 0.25, 0.5], 0.5), [[1., 0., 0., 0.], [0., 0., 0., 0.5], [0.5, 0., 0.25, 0.125]]);
     }
     #[test]
     fn frame_adds_up() {
