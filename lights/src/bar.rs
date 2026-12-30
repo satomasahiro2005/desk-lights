@@ -86,10 +86,11 @@ fn frame(v: &[u8]) -> Vec<u8> {
     [&b"GD"[..], &n, v, &[sum]].concat()
 }
 
-// Every part, as the part of a picture above it or below.
+// Every part, as a place in what is looked at of a picture (CROP): side by side along the
+// top of it, which of a window is from 10 to 20 in 100 of its height.
 pub fn spots() -> Vec<Spot> {
     let n = PARTS as f32;
-    (0..PARTS).map(|i| Spot { x: (i as f32 + 0.5) / n, y: 0.5, w: 0.5 / n, h: 0.5 }).collect()
+    (0..PARTS).map(|i| Spot { x: (i as f32 + 0.5) / n, y: 1. / 16., w: 0.5 / n, h: 1. / 16. }).collect()
 }
 
 #[cfg(test)]
@@ -106,9 +107,14 @@ mod tests {
         assert_eq!(f[116], ((112 + 250 * 112) % 256) as u8);
     }
     #[test]
-    fn side_by_side_over_the_whole_picture() {
+    fn side_by_side_along_the_top() {
         let s = spots();
         assert!((s[0].x - s[0].w).abs() < 1e-5 && (s[27].x + s[27].w - 1.).abs() < 1e-5);
         assert!(s.windows(2).all(|p| (p[0].x + p[0].w - p[1].x + p[1].w).abs() < 1e-5));
+        // White from 10 to 20 in 100 of the height, on the left half, and nowhere else.
+        let (w, h) = (400usize, 200usize);
+        let d: Vec<u8> = (0..w * h).flat_map(|i| [if (20..40).contains(&(i / w)) && i % w < 200 { 255 } else { 0 }; 4]).collect();
+        let v = crate::average(&d, w * 4, w, h, &s, &crate::View { x: 0.5, y: 0.5, w: crate::CROP, h: crate::CROP });
+        for (i, c) in v.chunks(3).enumerate() { assert!((c[0] - if i < 14 { 1. } else { 0. }).abs() < 0.01, "{i} {}", c[0]); }
     }
 }
