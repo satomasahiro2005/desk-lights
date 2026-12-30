@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.13)
+set(PICO_BOARD waveshare_rp2040_zero)
+if(NOT DEFINED PICO_SDK_PATH)
+  set(PICO_SDK_PATH "$ENV{USERPROFILE}/workspace/pico-sdk")
+endif()
+include(${PICO_SDK_PATH}/pico_sdk_init.cmake)
+project(dmx C CXX ASM)
+set(CMAKE_C_STANDARD 11)
+pico_sdk_init()
+add_executable(dmx main.c)
+target_compile_definitions(dmx PRIVATE USBD_MANUFACTURER="nemut.ai" USBD_PRODUCT="DMX")
+target_link_libraries(dmx pico_stdlib hardware_pio hardware_dma hardware_clocks)
+pico_enable_stdio_usb(dmx 1)
+pico_enable_stdio_uart(dmx 0)
+pico_add_extra_outputs(dmx)
+# 作る: cmake -S dmx -B dmx/build -G Ninja && ninja -C dmx/build
+#   環境変数 PICO_SDK_PATH に Pico SDK。C++ コンパイラが PATH に無いときは -Dpicotool_DIR=<できあいの picotool>

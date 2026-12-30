@@ -5,11 +5,12 @@
 // it is no clip but the tempo of the song: from and to, in beats to a thousand
 // minutes, and a 0; or, with a 1 at the end, look.rs; or, with a 2, the beats of a song
 // that plays somewhere else: how many, how far the song is, and then each of them, all in
-// thousandths of a second; with a 3 it plays here again. The tracker alone may take 196 for 98 or 131.
+// thousandths of a second; with a 3 it plays here again; with a 4 somebody looks at
+// view.rs, or with a 0 before it no more. The tracker alone may take 196 for 98 or 131.
 //
 // A film is shown as it is, brighter and darker with the beat. Of a cover only the
 // colours are taken, and the lights make their own show of them (show.rs).
-use crate::{average, centres, ear::{Score, RANGE}, front, look, palette, show::Show, tone::Tone, Board, Spot, View, R};
+use crate::{average, bar, centres, ear::{Score, RANGE}, front, look, palette, show::Show, tone::Tone, view, Board, Spot, View, R};
 use std::io::Read;
 use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -29,6 +30,7 @@ impl Word {
         if head[0] > 0 { return Clip::read(head, from).map(Word::Clip); }
         if head[3] == 1 { look::set(head[1], head[2]); return Ok(Word::Look); }
         if head[3] == 3 { return Ok(Word::Score(None)); }
+        if head[3] == 4 { view::set(head[1] != 0); return Ok(Word::Look); }
         if head[3] == 2 {
             if head[1] > 20000 { return Err("too many beats".into()); }
             let mut b = vec![0u8; head[1] * 4];
@@ -94,12 +96,12 @@ impl Clip {
 fn mix(a: Vec<f32>, b: &[f32], k: f32) -> Vec<f32> { a.iter().zip(b).map(|(a, b)| a + (b - a) * k).collect() }
 
 // The clip that is on, over what there was to see when it came.
-pub struct Stage { now: Option<(Clip, f32)>, from: Option<(Vec<f32>, Vec<f32>)>, was: Option<(Vec<f32>, Vec<f32>)>, keys: Vec<Spot>, rim: Vec<Spot>, tone: Tone, rim_tone: Tone }
+pub struct Stage { now: Option<(Clip, f32)>, from: Option<(Vec<f32>, Vec<f32>)>, was: Option<(Vec<f32>, Vec<f32>)>, keys: Vec<Spot>, rim: Vec<Spot>, tone: Tone, rim_tone: Tone, bar_tone: Tone }
 
 impl Stage {
-    pub fn new() -> Self { Stage { now: None, from: None, was: None, keys: centres(), rim: front::spots(), tone: Tone::default(), rim_tone: Tone::default() } }
+    pub fn new() -> Self { Stage { now: None, from: None, was: None, keys: centres(), rim: front::spots().into_iter().chain(bar::spots()).collect(), tone: Tone::default(), rim_tone: Tone::default(), bar_tone: Tone::default() } }
     pub fn put(&mut self, c: Clip, t: f32) { (self.now, self.from) = (Some((c, t)), self.was.take()); }
-    // Every key and every light of the strip.
+    // Every key, and every light of the strip with the parts of the bar after them.
     pub fn look(&mut self, t: f32) -> Option<(Vec<f32>, Vec<f32>)> {
         let (c, since) = self.now.as_ref()?;
         let t = t - since;
@@ -110,7 +112,8 @@ impl Stage {
             let k = k * k * (3. - 2. * k);
             (a, b) = (mix(x.clone(), &a, k), mix(y.clone(), &b, k));
         }
-        let out = (self.tone.fit(&a), self.rim_tone.fit(&b));
+        let (rim, wide) = b.split_at(b.len() - bar::PARTS * 3);
+        let out = (self.tone.fit(&a), [self.rim_tone.fit(rim), self.bar_tone.fit(wide)].concat());
         self.was = Some((a, b));
         Some(out)
     }
@@ -126,14 +129,15 @@ pub unsafe fn run(test: bool) -> R<()> {
         q.store(true, Ordering::Relaxed);
     });
     let strip = if test { None } else { front::Front::open() };
+    let bar = if test { None } else { Some(bar::Bar::new()) };
     let mut board = Board::new(!test);
-    if !test && strip.is_none() && board.missing() && look::keys() { return Err("no lights".into()); }
+    if !test && strip.is_none() && board.missing() && look::keys() && !bar.as_ref().is_some_and(|b| b.found) { return Err("no lights".into()); }
     let (film, show) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(Show::hard())));
     let ear = {
         let (film, show, quit) = (film.clone(), show.clone(), quit.clone());
         std::thread::spawn(move || {
             let _ = crate::RoInitialize(crate::RO_INIT_MULTITHREADED);
-            if let Err(e) = front::party(strip, &film, &show, &quit, true) { eprintln!("front: {e}"); }
+            if let Err(e) = front::party(strip, bar, &film, &show, &quit, true) { eprintln!("front: {e}"); }
         })
     };
     let (mut stage, start, keys) = (Stage::new(), Instant::now(), centres());
@@ -187,7 +191,7 @@ mod tests {
         let red = |c: &[f32]| c[0] > 0.2 && c[0] > 5. * c[2];
         let blue = |c: &[f32]| c[2] > 0.05 && c[2] > 5. * c[0];
         assert!(red(&keys[..3]) && blue(&keys[13 * 3..][..3]), "{:?} {:?}", &keys[..3], &keys[39..42]);
-        assert!(blue(&rim[..3]) && red(&rim[53 * 3..]), "{:?} {:?}", &rim[..3], &rim[159..]); // the strip begins on the right
+        assert!(blue(&rim[..3]) && red(&rim[53 * 3..54 * 3]), "{:?} {:?}", &rim[..3], &rim[159..]); // the strip begins on the right
     }
     #[test]
     fn a_song_that_plays_elsewhere_comes_with_its_beats() {
@@ -204,7 +208,7 @@ mod tests {
         let mut d = &d[..];
         assert!(matches!(Word::read(&mut d), Ok(Word::Look)));
         assert!(!look::keys() && look::strip() && look::beat() && look::level() == 0.25);
-        look::set(100, 7);
+        look::set(100, 15);
         assert!(matches!(Word::read(&mut d), Ok(Word::Tempo((100., 120.)))));
     }
     #[test]

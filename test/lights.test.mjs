@@ -3,7 +3,7 @@ import assert from "node:assert";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Lights, clip, pace, score } from "../server/lights.js";
+import { Lights, SEEN, clip, pace, score } from "../server/lights.js";
 
 // Stands in for lights.exe: writes down when it starts and when it has finished
 // putting the lights back, which takes a while.
@@ -84,8 +84,8 @@ test("how they look goes to the one that runs, and with the next from its start"
   const l = make();
   l.want("window", "film");
   await wait(300);
-  l.wear({ level: 50, keys: true, strip: false, beat: true });
-  assert.deepStrictEqual([0, 4, 8, 12].map((i) => l.style.readUInt32LE(i)), [0, 50, 5, 1]);
+  l.wear({ level: 50, keys: true, strip: false, bar: true, beat: true });
+  assert.deepStrictEqual([0, 4, 8, 12].map((i) => l.style.readUInt32LE(i)), [0, 50, 13, 1]);
   l.want("");
   await wait(600);
   assert.deepStrictEqual(lines(), ["start film", "end film 16"]);
@@ -96,4 +96,18 @@ test("a song elsewhere is told by how far it is now", () => {
   assert.deepStrictEqual(of(score({ start: 1000, beats: [30.4, 401, -1, "x", 772] }, 6000)), [0, 3, 5000, 2, 30, 401, 772]);
   assert.deepStrictEqual(of(score(null)), [0, 0, 0, 3]);
   assert.deepStrictEqual(of(score({ start: 9000, beats: null }, 6000)), [0, 0, 0, 2]);
+});
+
+test("who looks is told the newest whole one, and dark once it is gone", async () => {
+  const talks = path.join(dir, "talks.js");
+  fs.writeFileSync(talks, `let on=false;process.stdin.on("data",d=>{for(let i=0;i<d.length;i+=16)if(d.readUInt32LE(i+12)===4&&d.readUInt32LE(i+4)===1)on=true;
+if(on){on=false;process.stdout.write(Buffer.concat([Buffer.alloc(${SEEN},1),Buffer.alloc(${SEEN},2),Buffer.alloc(5,3)]));setTimeout(()=>process.stdout.write(Buffer.alloc(${SEEN}-5,3)),200)}});process.stdin.on("end",()=>process.exit());`);
+  const l = new Lights({ exe: process.execPath, before: [talks], log() {} }), seen = [];
+  l.watch((b) => seen.push([b.length, b[0], b[SEEN - 1]].join()));
+  l.want("window", "film");
+  await wait(700);
+  l.want("");
+  await wait(300);
+  assert.deepStrictEqual([...new Set(seen)], [0, 2, 3].map((v) => [SEEN, v, v].join()));
+  assert.strictEqual(seen.at(-1), [SEEN, 0, 0].join());
 });

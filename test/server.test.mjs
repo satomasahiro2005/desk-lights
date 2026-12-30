@@ -9,7 +9,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // The server with lights that only write down what they are to show.
 async function make(t, silent, look) {
   const said = [], given = [], kept = [], worn = [];
-  const lights = { here: true, want: (...a) => { const s = a.join(" "); if (s !== said.at(-1)) said.push(s); }, show: (c) => given.push(c.length), beat: (r) => given.push(r), play: (v) => given.push(v), forget: () => given.push("forget"), wear: (v) => { worn.push(v); } };
+  const lights = { here: true, want: (...a) => { const s = a.join(" "); if (s !== said.at(-1)) said.push(s); }, show: (c) => given.push(c.length), beat: (r) => given.push(r), play: (v) => given.push(v), forget: () => given.push("forget"), wear: (v) => { worn.push(v); }, watch: (eye) => { lights.eye = eye; } };
   const server = serve({ lights, log() {}, silent, look, keep: (v) => kept.push(v) });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -21,7 +21,7 @@ async function make(t, silent, look) {
     q.on("error", (e) => (keep ? 0 : reject(e)));
     q.end(body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body));
   });
-  return { port: server.address().port, said, given, kept, worn, control: async (b, o) => { const [code, text] = await ask("/control", b ? "POST" : "GET", b, o); return code === 200 ? JSON.parse(text) : code; }, video: (b, o) => ask("/video", "POST", b, o), spotify: (b, o = SPOTIFY) => ask("/spotify", "POST", b, o), line: () => ask("/spotify", "GET", undefined, SPOTIFY, true), ask };
+  return { port: server.address().port, lights, said, given, kept, worn, control: async (b, o) => { const [code, text] = await ask("/control", b ? "POST" : "GET", b, o); return code === 200 ? JSON.parse(text) : code; }, video: (b, o) => ask("/video", "POST", b, o), spotify: (b, o = SPOTIFY) => ask("/spotify", "POST", b, o), line: () => ask("/spotify", "GET", undefined, SPOTIFY, true), ask };
 }
 
 test("a film goes before a song, unless it is paused", async (t) => {
@@ -83,10 +83,10 @@ test("nobody else has a say", async (t) => {
 
 test("a remote changes how they look, and only that", async (t) => {
   const s = await make(t, undefined, { level: 40, keys: "yes", beat: false, more: 1 });
-  assert.deepStrictEqual((await s.control()).look, { level: 40, keys: true, strip: true, beat: false });
+  assert.deepStrictEqual((await s.control()).look, { level: 40, keys: true, strip: true, bar: true, beat: false });
   await s.video({ window: "film", on: true });
-  assert.deepStrictEqual((await s.control({ look: { level: 700, strip: false, keys: 0 } })).look, { level: 100, keys: true, strip: false, beat: false });
-  assert.deepStrictEqual(s.kept, [{ level: 100, keys: true, strip: false, beat: false }]);
+  assert.deepStrictEqual((await s.control({ look: { level: 700, strip: false, keys: 0, bar: false } })).look, { level: 100, keys: true, strip: false, bar: false, beat: false });
+  assert.deepStrictEqual(s.kept, [{ level: 100, keys: true, strip: false, bar: false, beat: false }]);
   assert.deepStrictEqual(s.worn.at(-1), s.kept[0]);
   await s.control({ look: { keys: false } });
   await s.control({ look: { keys: true } });
@@ -117,4 +117,21 @@ test("what a remote asks of the song goes to Spotify", async (t) => {
   await s.spotify({ on: false, now: { art: "https://example.org/x.png" } });
   assert.strictEqual((await s.control()).spotify.art, "");
   assert.deepStrictEqual(s.said, ["music", ""]);
+});
+
+test("the page is told what the lights are for as long as it looks", async (t) => {
+  const s = await make(t);
+  const [code, page] = await s.ask("/view", "GET");
+  assert.ok(code === 200 && page.includes("/view/live"));
+  const looks = () => new Promise((resolve) => http.get({ port: s.port, host: "127.0.0.1", path: "/view/live" }, (r) => { r.on("error", () => {}); resolve(r); }));
+  const [a, b] = [await looks(), await looks()];
+  s.lights.eye(Buffer.from("now"));
+  for (const r of [a, b]) assert.strictEqual(String(await new Promise((d) => r.once("data", d))), "now");
+  a.destroy();
+  await wait(50);
+  assert.ok(s.lights.eye);
+  b.destroy();
+  await wait(50);
+  assert.strictEqual(s.lights.eye, null);
+  for (const at of ["/view", "/view/live"]) assert.strictEqual((await s.ask(at, "GET", undefined, "https://example.com"))[0], 403);
 });

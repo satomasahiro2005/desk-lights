@@ -28,9 +28,9 @@ export function pace(range) {
 }
 
 // How bright, 0 to 100, and what of them, as lights.exe takes it (lights/src/look.rs).
-export function look({ level, keys, strip, beat }) {
+export function look({ level, keys, strip, beat, bar }) {
   const word = Buffer.alloc(16);
-  [0, level, (keys ? 1 : 0) + (strip ? 2 : 0) + (beat ? 4 : 0), 1].forEach((v, i) => word.writeUInt32LE(v, i * 4));
+  [0, level, (keys ? 1 : 0) + (strip ? 2 : 0) + (beat ? 4 : 0) + (bar ? 8 : 0), 1].forEach((v, i) => word.writeUInt32LE(v, i * 4));
   return word;
 }
 
@@ -52,10 +52,20 @@ export function film(ffmpeg, url) {
   });
 }
 
+// Whether somebody looks at what it sends, as lights.exe takes it (lights/src/view.rs), and
+// how long each answer is: 84 keys, 54 lights and 28 parts, and which of them are there.
+export const SEEN = (84 + 54 + 28) * 3 + 1;
+export function eyes(on) {
+  const word = Buffer.alloc(16);
+  word.writeUInt32LE(on ? 1 : 0, 4);
+  word.writeUInt32LE(4, 12);
+  return word;
+}
+
 export class Lights {
   // opts: { log, exe, before } - before: what comes ahead of the arguments, for the tests
   constructor({ log, exe = EXE, before = [] }) {
-    Object.assign(this, { log, exe, before, source: "", title: "", child: null, leaving: false, picture: null, tempo: null, style: null, elsewhere: null });
+    Object.assign(this, { log, exe, before, source: "", title: "", child: null, leaving: false, picture: null, tempo: null, style: null, elsewhere: null, eye: null });
   }
 
   get here() { return fs.existsSync(this.exe); }
@@ -73,6 +83,13 @@ export class Lights {
     if (this.child && !this.leaving) this.child.stdin.write(this.style);
   }
 
+  // eye: told what they are sent, SEEN bytes at a time, or null for nobody.
+  watch(eye) {
+    this.eye = eye;
+    if (this.child && !this.leaving) this.child.stdin.write(eyes(eye));
+    if (eye && !this.child) eye(Buffer.alloc(SEEN));
+  }
+
   leave() {
     if (this.leaving) return;
     this.leaving = true;
@@ -85,20 +102,29 @@ export class Lights {
     if (!this.source) return;
     const music = this.source === "music";
     const k = this.child = spawn(this.exe, [...this.before, ...(music ? ["-", "music"] : [this.title])], {
-      windowsHide: true, stdio: ["pipe", "ignore", "pipe"],
+      windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
       env: this.style ? { ...process.env, LIGHTS_LOOK: this.style.readUInt32LE(4) + " " + this.style.readUInt32LE(8) } : process.env,
     });
     const gone = () => {
       if (this.child !== k) return;
       this.child = null;
+      if (this.eye) this.eye(Buffer.alloc(SEEN)); // dark
       const next = this.leaving;
       this.leaving = false;
       if (next) this.start();
     };
     k.stdin.on("error", () => {});
+    let had = Buffer.alloc(0);
+    k.stdout.on("data", (d) => {
+      had = Buffer.concat([had, d]);
+      const n = Math.floor(had.length / SEEN) * SEEN;
+      if (n && this.eye) this.eye(had.subarray(n - SEEN, n)); // only the newest
+      had = had.subarray(n);
+    });
     k.stderr.on("data", (d) => this.log("LIGHTS", String(d).trim()));
     k.on("error", (e) => { this.log("LIGHTS-FAIL", String(e)); gone(); });
     k.on("exit", gone);
+    if (this.eye) k.stdin.write(eyes(true));
     if (music) for (const w of [this.tempo, this.elsewhere && score(this.elsewhere), this.picture]) if (w) k.stdin.write(w);
   }
 

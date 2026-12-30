@@ -1,6 +1,6 @@
 // Puts one window's live picture on the keys of a Keychron J9, and its edges on a
 // strip around the front of the computer (front.rs) with a light show over them, in
-// time with the sound. Either will do.
+// time with the sound, and the same on a stage light (bar.rs). Any of them will do.
 //
 //   lights.exe <title of the window> [test | front | film]
 //   lights.exe - party
@@ -14,7 +14,9 @@
 // is in front of it, lets the GPU shrink the picture, and sends 84 colours.
 // Leaves when the window does or stdin closes, and puts the lights back. How bright and
 // which of them can be changed at any time (look.rs).
-// Needs the patched firmware (../firmware), and strip/ on the board for the strip.
+// Needs the patched firmware (../firmware), strip/ on the board for the strip and dmx/ on
+// the one for the stage light.
+mod bar;
 mod ear;
 mod front;
 mod look;
@@ -22,6 +24,7 @@ mod music;
 mod palette;
 mod show;
 mod tone;
+mod view;
 use hidapi::{HidApi, HidDevice};
 use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -176,6 +179,7 @@ impl Board {
     }
     // Every now and then between pictures.
     pub fn tick(&mut self) {
+        view::there(view::KEYS, self.keys.is_some());
         if !look::keys() { if self.keys.is_some() { self.rest(); } return; }
         if self.want && self.keys.is_none() && Instant::now() > self.again {
             self.again = Instant::now() + Duration::from_secs(3);
@@ -194,6 +198,7 @@ impl Board {
     }
     // r, g, b of every key, linear, 0 to 1. Whether that is anything new.
     pub fn show(&mut self, lin: &[f32]) -> bool {
+        view::put(view::KEYS, lin);
         let level = look::level();
         let byte = |v: f32| (255. * v * level).round() as u8;
         let v: Vec<u8> = lin.chunks(3).flat_map(|c| [byte(c[1]), byte(c[0]), byte(c[2])]).collect(); // the keyboard takes green first
@@ -352,7 +357,7 @@ unsafe fn run() -> R<()> {
             music::listen();
             q.store(true, Ordering::Relaxed);
         });
-        return front::party(Some(front::Front::open().ok_or("no strip")?), &Mutex::new(front::wheel()), &Mutex::new(show::Show::new()), &quit, false);
+        return front::party(Some(front::Front::open().ok_or("no strip")?), None, &Mutex::new(front::wheel()), &Mutex::new(show::Show::new()), &quit, false);
     }
     let (t, name) = (Instant::now(), HSTRING::from(&title));
     let win = loop {
@@ -383,20 +388,22 @@ unsafe fn run() -> R<()> {
     });
 
     let mut front = if test { None } else { front::Front::open() };
+    let bar = if only.is_none() { Some(bar::Bar::new()) } else { None };
     let mut board = Board::new(!test && only.as_deref() != Some("front"));
-    if !test && front.is_none() && board.missing() && look::keys() { return Err("no lights".into()); }
+    if !test && front.is_none() && board.missing() && look::keys() && !bar.as_ref().is_some_and(|b| b.found) { return Err("no lights".into()); }
     let done = Arc::new(AtomicBool::new(false));
     let film = Arc::new(Mutex::new(vec![]));
-    let show = if only.as_deref() == Some("film") { None } else { front.take() }.map(|f| {
-        let (done, film) = (done.clone(), film.clone());
+    let strip = if only.as_deref() == Some("film") { None } else { front.take() };
+    let show = (strip.is_some() || bar.is_some()).then(|| {
+        let (done, film, stay) = (done.clone(), film.clone(), bar.is_some());
         std::thread::spawn(move || {
             let _ = RoInitialize(RO_INIT_MULTITHREADED);
-            if let Err(e) = front::party(Some(f), &film, &Mutex::new(show::Show::new()), &done, false) { eprintln!("front: {e}"); }
+            if let Err(e) = front::party(strip, bar, &film, &Mutex::new(show::Show::new()), &done, stay) { eprintln!("front: {e}"); }
         })
     });
     let mut eye = Eye { dev, ctx, small: None };
-    let (at, rim) = (centres(), front::spots());
-    let (mut tone, mut rim_tone) = (tone::Tone::default(), tone::Tone::default());
+    let (at, rim, wide) = (centres(), front::spots(), bar::spots());
+    let (mut tone, mut rim_tone, mut bar_tone) = (tone::Tone::default(), tone::Tone::default(), tone::Tone::default());
     let mut watch = || -> R<()> {
         session.StartCapture()?;
         let (mut n, mut changed, mut t, start) = (0, 0, Instant::now(), Instant::now());
@@ -428,10 +435,11 @@ unsafe fn run() -> R<()> {
                 }
             }
             if show.is_some() {
-                let Some(v) = eye.look(&rim, sway, &mut rim_tone)? else { continue };
+                let Some(mut v) = eye.look(&rim, sway, &mut rim_tone)? else { continue };
+                v.extend(eye.look(&wide, sway, &mut bar_tone)?.unwrap_or_default());
                 if let Ok(mut f) = film.lock() { *f = v; }
             }
-            if board.missing() && !test { continue; }
+            if board.missing() && !test && !view::on() { continue; }
             let Some(v) = eye.look(&at, sway, &mut tone)? else { continue };
             if board.show(&v) { changed += 1; }
             if test && t.elapsed() > Duration::from_secs(2) {

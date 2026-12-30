@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 const KEYS: u32 = 1;
 const STRIP: u32 = 2;
 const BEAT: u32 = 4;
+const BAR: u32 = 8;
 static LEVEL: AtomicU32 = AtomicU32::new(100);
-static WHICH: AtomicU32 = AtomicU32::new(KEYS | STRIP | BEAT);
+static WHICH: AtomicU32 = AtomicU32::new(KEYS | STRIP | BEAT | BAR);
 
 pub fn set(level: usize, which: usize) {
     LEVEL.store(level.min(100) as u32, Relaxed);
@@ -22,5 +23,6 @@ fn has(what: u32) -> bool { WHICH.load(Relaxed) & what != 0 }
 pub fn keys() -> bool { has(KEYS) }
 pub fn strip() -> bool { has(STRIP) }
 pub fn beat() -> bool { has(BEAT) }
+pub fn bar() -> bool { has(BAR) }
 // What to multiply linear light by, so that half way looks like half.
 pub fn level() -> f32 { (LEVEL.load(Relaxed) as f32 / 100.).powi(2) }

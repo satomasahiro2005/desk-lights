@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>desk-lights</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  span { position: fixed; transform: translateX(-50%); font: 12px/1 "Segoe UI", "Yu Gothic UI", sans-serif; color: #8a8a8a; white-space: nowrap; }
+  span.gone { color: #4a4a4a; text-decoration: line-through; }
+</style>
+<canvas></canvas>
+<span id="keys">キーボード</span><span id="strip">PC</span><span id="bar">ライト</span>
+<script type="module">
+// Draws the keyboard, the front of the computer and the stage light with what they are
+// being sent (../lights/src/view.rs), and what that does to the wall and the desk: every
+// light adds to every place in linear light, first small (GLOW), then with the things
+// themselves over it (SCENE). Everything is in the units of a scene 16 wide and 9 high.
+const KEYS = 84, STRIP = 54, BAR = 28, ALL = KEYS + STRIP + BAR, SIZE = ALL * 3 + 1;
+const canvas = document.querySelector("canvas");
+const gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
+gl.getExtension("EXT_color_buffer_float");
+gl.getExtension("OES_texture_float_linear");
+
+// Where they all are: the keyboard as the hand has it, the computer from its front, the
+// light lying at the foot of the wall.
+const KEY = 0.42, BOARD = { x: 2.6, y: 5.95, w: 16 * KEY, h: 6 * KEY };
+const PC = { x: 11.6, y: 3.1, w: 2.5, h: 5.2 }, LIGHT = { x: 1.6, y: 5.12, w: 8.6, h: 0.22 };
+const one = (n) => Array(n).fill(1);
+const rows = [one(16), [...one(13), 2, 1], [1.5, ...one(12), 1.5, 1], [1.75, ...one(11), 2.25, 1], [2.25, ...one(10), 1.75, 1, 1], [1.25, 1.25, 1.25, 6.25, ...one(6)]];
+const at = [];  // x, y, half the width, half the height
+rows.forEach((r, y) => { let x = 0; for (const w of r) { at.push(BOARD.x + (x + w / 2) * KEY, BOARD.y + (y + 0.5) * KEY, w * KEY / 2, KEY / 2); x += w; } });
+// Up the right side, over the top, down the left one.
+const edge = 0.16, side = (i) => PC.y + PC.h - 0.3 - (i + 0.5) * (PC.h - 0.3 - edge) / 22;
+for (let i = 0; i < 22; i++) at.push(PC.x + PC.w - edge, side(i), 0, 0);
+for (let i = 0; i < 10; i++) at.push(PC.x + PC.w - edge - (i + 0.5) * (PC.w - edge * 2) / 10, PC.y + edge, 0, 0);
+for (let i = 21; i >= 0; i--) at.push(PC.x + edge, side(i), 0, 0);
+for (let i = 0; i < BAR; i++) at.push(LIGHT.x + (i + 0.5) * LIGHT.w / BAR, LIGHT.y + LIGHT.h / 2, LIGHT.w / BAR / 2, LIGHT.h / 2);
+
+const HEAD = `#version 300 es
+precision highp float;
+uniform sampler2D color, place; uniform vec2 size; uniform vec4 pc, light, board;
+const float WALL = 5.35;
+vec3 lit(int i) { return texelFetch(color, ivec2(i, 0), 0).rgb; }
+vec4 where(int i) { return texelFetch(place, ivec2(i, 0), 0); }
+float box(vec2 p, vec2 c, vec2 h, float r) { vec2 d = abs(p - c) - h + r; return length(max(d, 0.)) + min(max(d.x, d.y), 0.) - r; }
+`;
+const GLOW = HEAD + `
+in vec2 p; out vec4 o;
+void main() {
+  vec3 c = vec3(0);
+  bool wall = p.y < WALL;
+  // The light stands a little before the wall and shines up it, 120 degrees wide.
+  const float OFF = .75;
+  for (int i = ${KEYS + STRIP}; i < ${ALL}; i++) {
+    vec4 w = where(i);
+    vec2 d = p - w.xy;
+    if (wall) {
+      float r2 = dot(d, d) + OFF * OFF, r = sqrt(r2), up = max(-d.y + .12, 0.) / r;
+      c += lit(i) * pow(up, .9) * OFF / (r2 * r) * 1.1;
+    } else c += lit(i) * .010 / (dot(d, d) + .25);
+  }
+  // The strip and the keys are no more than a breath of light on what is around them.
+  for (int i = ${KEYS}; i < ${KEYS + STRIP}; i++) { vec2 d = p - where(i).xy; c += lit(i) * .0042 / (dot(d, d) + .035); }
+  for (int i = 0; i < ${KEYS}; i++) { vec2 d = p - where(i).xy; float r = dot(d, d); c += lit(i) * (wall ? .0010 / (r + .8) : .0045 / (r + .03)); }
+  o = vec4(c, 1);
+}`;
+const SCENE = HEAD + `
+uniform sampler2D glow;
+in vec2 p; out vec4 o;
+float hash(vec2 v) { return fract(sin(dot(v, vec2(127.1, 311.7))) * 43758.5453); }
+void main() {
+  float px = 9. / size.y; // of the picture, in the scene
+  vec3 g = texture(glow, vec2(p.x / 16., 1. - p.y / 9.)).rgb;
+  // The room: a pale wall with a little grain, and a dark desk that mirrors a bit of it.
+  vec3 c;
+  if (p.y < WALL) {
+    float grain = .94 + .06 * hash(floor(p * vec2(60., 9.)));
+    c = (g + .0035) * vec3(.86, .84, .80) * grain;
+  } else {
+    float down = p.y - WALL;
+    vec3 back = texture(glow, vec2(p.x / 16., 1. - (WALL - .1 - down * .8) / 9.)).rgb;
+    c = (g * 1.1 + .002) * vec3(.34, .29, .25) + back * .055 * exp(-down * .7);
+  }
+  // The stage light: a black case, and its parts behind a frosted front.
+  float d = box(p, light.xy + light.zw / 2., light.zw / 2. + vec2(.14, .09), .06);
+  if (d < px) {
+    vec3 m = vec3(.006) + g * .03;
+    float in_ = box(p, light.xy + light.zw / 2., light.zw / 2., .03);
+    float u = (p.x - light.x) / light.z * ${BAR}.;
+    int i = clamp(int(u), 0, ${BAR - 1});
+    float k = abs(fract(u) - .5);
+    vec3 v = lit(${KEYS + STRIP} + i) * (1. - .55 * smoothstep(.36, .5, k)) * 2.4 + .010;
+    m = mix(m, v, smoothstep(px, -px, in_));
+    c = mix(c, m, smoothstep(px, -px, d));
+  }
+  // The computer.
+  d = box(p, pc.xy + pc.zw / 2., pc.zw / 2., .10);
+  if (d < px) {
+    vec2 q = (p - pc.xy) / pc.zw;
+    vec3 m = (g * .20 + .004) * (.8 + .2 * (1. - q.y));
+    float mesh = box(p, pc.xy + pc.zw * vec2(.5, .56), pc.zw * vec2(.36, .40), .08);
+    if (mesh < 0.) m *= .45 + .55 * step(.42, length(fract(p * 14.) - .5));
+    for (int i = ${KEYS}; i < ${KEYS + STRIP}; i++) {
+      vec2 e = p - where(i).xy;
+      bool top = i >= ${KEYS + 22} && i < ${KEYS + 32};
+      float a = abs(top ? e.y : e.x), b = abs(top ? e.x : e.y); // across, along
+      m += lit(i) * smoothstep(.045 + px, .045 - px, a) * exp(-b * b / .016) * 1.7;
+    }
+    c = mix(c, m, smoothstep(px, -px, d));
+  }
+  // The keyboard: light comes up between the caps, and through the letters.
+  d = box(p, board.xy + board.zw / 2., board.zw / 2. + .13, .13);
+  if (d < px) {
+    vec3 m = vec3(.010) + g * .10;
+    float edge = 1.;
+    for (int i = 0; i < ${KEYS}; i++) {
+      vec4 w = where(i);
+      vec2 e = abs(p - w.xy) - w.zw;
+      if (max(e.x, e.y) > .0) continue;
+      vec3 v = lit(i);
+      float cap = box(p, w.xy, w.zw - .035, .05), top = box(p, w.xy - vec2(0., .012), w.zw - .085, .05);
+      vec3 under = v * .95 + .003, on = v * .13 + g * .22 + .016, face = v * .16 + g * .26 + .024;
+      face += v * .55 * smoothstep(.085, .02, length((p - w.xy + vec2(min(w.z - .16, .05), .05)) * vec2(1., 1.)));
+      m = mix(under, mix(on, face, smoothstep(px, -px, top)), smoothstep(px, -px, cap));
+    }
+    c = mix(c, m, smoothstep(px, -px, d));
+  }
+  // As a camera would have it: the brightest goes towards white, colours stay what they are.
+  // The lights are purer than anything a screen has.
+  c = max(mix(vec3(dot(c, vec3(.21, .72, .07))), c, 1.35), 0.) * 1.7;
+  float top = max(max(c.r, c.g), max(c.b, 1e-5)), to = 1. - exp(-top * 1.25);
+  c = mix(c / top * to, vec3(to), smoothstep(1.2, 5., top) * .5);
+  c = mix(c * 12.92, 1.055 * pow(max(c, 0.), vec3(1. / 2.4)) - .055, step(.0031308, c));
+  o = vec4(c + (hash(gl_FragCoord.xy) - .5) / 255., 1);
+}`;
+const VERTEX = `#version 300 es
+out vec2 p; void main() { vec2 v = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.; gl_Position = vec4(v * 2. - 1., 0, 1); p = vec2(v.x * 16., 9. - v.y * 9.); }`;
+
+function program(fragment) {
+  const it = gl.createProgram();
+  for (const [kind, text] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, fragment]]) {
+    const s = gl.createShader(kind);
+    gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(it, s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  }
+  gl.linkProgram(it);
+  gl.useProgram(it);
+  const u = (n) => gl.getUniformLocation(it, n), v4 = (n, b) => gl.uniform4f(u(n), b.x, b.y, b.w, b.h);
+  ["color", "place", "glow"].forEach((n, i) => gl.uniform1i(u(n), i));
+  v4("pc", PC); v4("light", LIGHT); v4("board", BOARD);
+  return { it, size: u("size") };
+}
+function texture(unit, w, h, inside, format, type, data, filter) {
+  const t = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, inside, w, h, 0, format, type, data);
+  for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, filter);
+  for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+  return t;
+}
+const W = 480, H = 270, light = new Float32Array(ALL * 4);
+texture(1, ALL, 1, gl.RGBA32F, gl.RGBA, gl.FLOAT, new Float32Array(at), gl.NEAREST);
+texture(0, ALL, 1, gl.RGBA32F, gl.RGBA, gl.FLOAT, light, gl.NEAREST);
+const glow = texture(2, W, H, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null, gl.LINEAR);
+const small = gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER, small);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, glow, 0);
+const first = program(GLOW), then = program(SCENE);
+
+let now = new Uint8Array(SIZE), view = [0, 0, 1, 1];
+function fit() {
+  const k = Math.min(devicePixelRatio, 2);
+  canvas.width = innerWidth * k; canvas.height = innerHeight * k;
+  const s = Math.min(canvas.width / 16, canvas.height / 9), w = s * 16, h = s * 9;
+  view = [(canvas.width - w) / 2, (canvas.height - h) / 2, w, h];
+  for (const [id, x, y] of [["keys", BOARD.x + BOARD.w / 2, 8.68], ["strip", PC.x + PC.w / 2, 8.68], ["bar", LIGHT.x + LIGHT.w / 2, 5.5]]) {
+    const e = document.getElementById(id);
+    e.style.left = (view[0] + x * s) / k + "px"; e.style.top = (view[1] + y * s) / k + "px";
+  }
+}
+addEventListener("resize", fit);
+fit();
+
+function draw() {
+  for (let i = 0; i < ALL; i++) for (let k = 0; k < 3; k++) light[i * 4 + k] = (now[i * 3 + k] / 255) ** 2;
+  ["keys", "strip", "bar"].forEach((id, i) => document.getElementById(id).classList.toggle("gone", !(now[SIZE - 1] >> i & 1)));
+  gl.activeTexture(gl.TEXTURE0);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ALL, 1, gl.RGBA, gl.FLOAT, light);
+  // What is drawn into cannot be looked at.
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, small);
+  gl.viewport(0, 0, W, H);
+  gl.useProgram(first.it);
+  gl.uniform2f(first.size, W, H);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.bindTexture(gl.TEXTURE_2D, glow);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(...view);
+  gl.useProgram(then.it);
+  gl.uniform2f(then.size, view[2], view[3]);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+// Only the newest counts. When the server is started again, so is this.
+for (;;) {
+  try {
+    const from = (await fetch("/view/live")).body.getReader();
+    let had = new Uint8Array(0);
+    for (;;) {
+      const { value, done } = await from.read();
+      if (done) break;
+      const all = new Uint8Array(had.length + value.length);
+      all.set(had); all.set(value, had.length);
+      const n = Math.floor(all.length / SIZE) * SIZE;
+      if (n) now = all.slice(n - SIZE, n);
+      had = all.slice(n);
+    }
+  } catch (e) { /* not there just now */ }
+  now = new Uint8Array(SIZE);
+  await new Promise((r) => setTimeout(r, 1000));
+}
+</script>
+</html>

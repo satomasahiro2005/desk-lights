@@ -18,7 +18,7 @@
 use crate::ear::Heard;
 use std::collections::VecDeque;
 use crate::{palette::{Color, Cover}, tone::lab, Spot};
-use crate::front::{SIDE, TOP};
+use crate::{bar::PARTS, front::{SIDE, TOP}};
 
 const N: usize = SIDE * 2 + TOP;
 // The strip is open at the bottom. What runs off one end comes back at the other
@@ -254,6 +254,22 @@ impl Show {
         }
         out
     }
+    // The stage light, from the left: the strip pulled straight, so that what runs along
+    // it runs along here too. Nothing holds its current down, so it goes all the way up.
+    // film: what is above each part of it.
+    pub fn bar(&self, film: &[f32]) -> Vec<f32> {
+        let light = self.light();
+        let most = if self.hard { 0.665 } else { 1. }; // the brightest there is in light()
+        (0..PARTS).flat_map(|i| {
+            let j = PARTS - 1 - i; // the strip begins on the right
+            let mine = j * N / PARTS..((j + 1) * N).div_ceil(PARTS);
+            let n = mine.len() as f32;
+            let v = mine.clone().map(|k| light[k].0).sum::<f32>() / n / most;
+            let film = film.get(i * 3..i * 3 + 3).unwrap_or(&[0.; 3]);
+            let line = mine.filter_map(|k| self.along(k)).fold([0.; 3], |a, c| [0, 1, 2].map(|k| a[k] + c[k] / n));
+            [0, 1, 2].map(|k| ((film[k] + (line[k] - film[k]) * self.paint) * v * self.on).min(1.))
+        }).collect()
+    }
     // film: the edges of the picture. r, g, b of every light, linear, 0 to 1.
     pub fn draw(&self, film: &[f32]) -> Vec<f32> {
         let mut out: Vec<f32> = self.light().iter().enumerate().flat_map(|(i, (v, run))| {
@@ -471,6 +487,42 @@ mod tests {
             }
             assert!(n >= 4, "{beats} {n}");
         }
+    }
+    #[test]
+    fn the_bar_shows_what_is_above_it() {
+        // Red on the left, blue on the right.
+        let film: Vec<f32> = (0..PARTS).flat_map(|i| if i < PARTS / 2 { [0.8, 0., 0.] } else { [0., 0., 0.8] }).collect();
+        let (mut ear, mut show, mut most) = (Ear::new(), Show::new(), 0f32);
+        for h in ear.hear(&song(128., 20., true)) {
+            show.hear(&h, HOP as f32 / HZ, &scene());
+            for (i, c) in show.bar(&film).chunks(3).enumerate() {
+                assert!(c[1] == 0. && c[if i < PARTS / 2 { 2 } else { 0 }] == 0.);
+                most = most.max(c[0].max(c[2]));
+            }
+        }
+        assert!(most > 0.7, "{most}");
+    }
+    #[test]
+    fn the_bar_goes_with_the_strip() {
+        let one = |c: Color| Family { own: vec![c; 2], line: vec![c; 2], far: c, large: true };
+        let mut show = Show::hard();
+        show.cover(vec![one([1., 0., 0.]), one([0., 1., 0.])]);
+        let (mut all, mut ends) = (vec![], 0);
+        for i in 0..3000 {
+            show.hear(&Heard { beat: i % 50 == 0, period: 0.5, low: 0.5, ..Default::default() }, 0.01, &[]);
+            if i < 300 { continue; }
+            let bar = show.bar(&[]);
+            assert!(bar.iter().all(|v| (0. ..=1.).contains(v)));
+            // The strip begins on the right. Where two colours meet it may be either.
+            for (c, lights) in [(&bar[..3], [N - 1, N - 2]), (&bar[PARTS * 3 - 3..], [0, 1])] {
+                let [a, b] = lights.map(|k| show.along(k).unwrap());
+                if a[0].max(a[1]) > 0.99 && a == b { assert_eq!(c[0] > c[1], a[0] > a[1], "{i} {lights:?}"); ends += 1; }
+            }
+            all.push(bar.iter().sum::<f32>() / PARTS as f32);
+        }
+        all.sort_by(f32::total_cmp);
+        println!("bar: 10% {:.2}, middle {:.2}, 95% {:.2}, ends {ends} of 5400", all[270], all[1350], all[2565]);
+        assert!(ends > 5000 && all[2565] > 2. * all[270]);
     }
     #[test]
     fn half_a_turn_to_a_beat() {

@@ -4,3 +4,4 @@ node_modules/
 lights/target/
 server/lights.exe
 strip/build/
+dmx/build/

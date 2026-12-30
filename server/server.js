@@ -11,8 +11,9 @@
 //   GET  /spotify  held open by spicetify/lights.js for as long as Spotify is there
 //   POST /spotify  { playing, cover, film, tempo, score, on, now }, whichever of them has changed
 //   GET  /control  what there is to see on a remote: how the lights look, and the song
-//   POST /control  { look: { level, keys, strip, beat } }, whichever of them is to change, or
+//   POST /control  { look: { level, keys, strip, bar, beat } }, whichever of them is to change, or
 //                  { spotify: { do: "toggle" | "next" | "previous" } | { volume } | { lights } }
+//   GET  /view     a page that draws the lights as they are now (view.html), from /view/live
 //
 // /control is for a server elsewhere that has a page of its own, through something like
 //   tailscale serve --bg --tcp 8778 tcp://127.0.0.1:8778
@@ -23,14 +24,15 @@ import { fileURLToPath } from "node:url";
 import { Lights, clip, film } from "./lights.js";
 
 const PORT = 8778;
+const PAGE = fileURLToPath(new URL("view.html", import.meta.url));
 const SPOTIFY = "https://xpui.app.spotify.com";
 
-const LOOK = { level: 100, keys: true, strip: true, beat: true };
+const LOOK = { level: 100, keys: true, strip: true, bar: true, beat: true };
 
 // Only what may be in it, over what there was.
 export function dressed(was, b) {
   const to = { ...was };
-  for (const k of ["keys", "strip", "beat"]) if (typeof b[k] === "boolean") to[k] = b[k];
+  for (const k of ["keys", "strip", "bar", "beat"]) if (typeof b[k] === "boolean") to[k] = b[k];
   if (Number.isFinite(b.level)) to.level = Math.min(100, Math.max(1, Math.round(b.level)));
   return to;
 }
@@ -46,7 +48,7 @@ export function serve({ lights, log, ffmpeg = "", silent = 15000, look = {}, kee
 
   function light() {
     const now = Date.now();
-    if (!look.keys && !look.strip) return lights.want("");
+    if (!look.keys && !look.strip && !look.bar) return lights.want("");
     const music = spotify.line && spotify.on && (spotify.playing || now - spotify.stopped < 1500);
     const seen = video.window && video.on && now - video.heard < silent;
     if (seen && !(music && video.paused)) lights.want("window", video.window); else lights.want(music ? "music" : "");
@@ -106,18 +108,31 @@ export function serve({ lights, log, ffmpeg = "", silent = 15000, look = {}, kee
     light();
   }
 
+  // Those who look at /view. One that does not keep up misses some.
+  const eyes = new Set();
+  const see = (now) => { for (const e of eyes) if (e.writableLength < 65536) e.write(now); };
+
   const server = http.createServer(async (req, res) => {
     const { origin } = req.headers;
+    const here = !origin && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host || "");
     // A page on the web always says where it is from when it posts, a player never does.
     if (req.url === "/video" && req.method === "POST" && !origin) {
       player(await body(req));
       return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ lights: lights.here }));
     }
     // Nor does a server. A page that has had its name pointed here still says its name.
-    if (req.url === "/control" && !origin && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host || "")) {
+    if (req.url === "/control" && here) {
       if (req.method === "POST") control(await body(req));
       else if (req.method !== "GET") return res.writeHead(405).end();
       return res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(seen()));
+    }
+    if (req.url === "/view" && here && req.method === "GET") return res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(fs.readFileSync(PAGE));
+    if (req.url === "/view/live" && here && req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
+      res.flushHeaders(); // there may be nothing to say for a while
+      eyes.add(res);
+      lights.watch(see);
+      return res.on("close", () => { if (eyes.delete(res) && !eyes.size) lights.watch(null); });
     }
     if (req.url !== "/spotify" || origin !== SPOTIFY) return res.writeHead(403).end();
     res.setHeader("access-control-allow-origin", SPOTIFY);

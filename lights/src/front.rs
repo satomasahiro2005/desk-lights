@@ -1,7 +1,7 @@
 // A strip of WS2812 lights around the front of the computer, behind a small
 // board that takes colours over USB serial. It goes dark by itself when nothing
 // has come for a while, and holds the current down.
-use crate::{ear::{Ear, Tap, HOP, HZ}, look, show::Show, Spot, R};
+use crate::{bar::Bar, ear::{Ear, Tap, HOP, HZ}, look, show::Show, view, Spot, R};
 use serialport::{SerialPort, SerialPortType};
 use std::io::{Read, Write};
 use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
@@ -12,25 +12,28 @@ pub const SIDE: usize = 22;
 pub const TOP: usize = 10;
 const GAIN: f32 = 0.35;
 
+// The board that says it is this one. They are all the same otherwise.
+pub fn board(name: &str) -> Option<Box<dyn SerialPort>> {
+    for p in serialport::available_ports().ok()? {
+        let SerialPortType::UsbPort(u) = &p.port_type else { continue };
+        if (u.vid, u.pid) != (0x2e8a, 0x000a) { continue; }
+        let Ok(mut port) = serialport::new(&p.port_name, 115_200).timeout(Duration::from_millis(300)).open() else { continue };
+        // The board listens only while this line is up.
+        if port.write_data_terminal_ready(true).is_err() { continue; }
+        std::thread::sleep(Duration::from_millis(30));
+        let _ = port.clear(serialport::ClearBuffer::Input);
+        if port.write_all(b"GQ").is_err() { continue; }
+        let mut said = vec![0u8; name.len()];
+        if port.read_exact(&mut said).is_ok() && said == name.as_bytes() { return Some(port); }
+    }
+    None
+}
+
 pub struct Front { port: Box<dyn SerialPort>, last: Vec<u8>, sent: Instant, pub gain: f32 }
 
 impl Front {
     pub fn open() -> Option<Self> {
-        for p in serialport::available_ports().ok()? {
-            let SerialPortType::UsbPort(u) = &p.port_type else { continue };
-            if (u.vid, u.pid) != (0x2e8a, 0x000a) { continue; }
-            let Ok(mut port) = serialport::new(&p.port_name, 115_200).timeout(Duration::from_millis(300)).open() else { continue };
-            // The board listens only while this line is up.
-            if port.write_data_terminal_ready(true).is_err() { continue; }
-            std::thread::sleep(Duration::from_millis(30));
-            let _ = port.clear(serialport::ClearBuffer::Input);
-            if port.write_all(b"GQ").is_err() { continue; }
-            let mut name = [0u8; 14];
-            if port.read_exact(&mut name).is_ok() && &name == b"galleria-front" {
-                return Some(Front { port, last: vec![], sent: Instant::now(), gain: GAIN });
-            }
-        }
-        None
+        Some(Front { port: board("galleria-front")?, last: vec![], sent: Instant::now(), gain: GAIN })
     }
     // r, g, b of every light, linear, 0 to 1.
     pub fn show(&mut self, lin: &[f32]) -> R<()> {
@@ -47,8 +50,9 @@ impl Front {
 
 // A light show in time with whatever the computer is playing, over the edges of the
 // picture if there is one (film, kept up to date by others), until told to stop.
+// The film has the parts of the bar after the edges.
 // stay: others are looking at the show too, so go on without a strip.
-pub unsafe fn party(mut f: Option<Front>, film: &Mutex<Vec<f32>>, show: &Mutex<Show>, quit: &AtomicBool, stay: bool) -> R<()> {
+pub unsafe fn party(mut f: Option<Front>, bar: Option<Bar>, film: &Mutex<Vec<f32>>, show: &Mutex<Show>, quit: &AtomicBool, stay: bool) -> R<()> {
     if let Some(f) = &mut f { f.gain = 1.; }
     let (mut tap, mut ear): (Option<Tap>, _) = (None, Ear::new());
     let (mut v, mut heard, mut looked, step) = (vec![], Instant::now(), Instant::now() - Duration::from_secs(9), HOP as f32 / HZ);
@@ -64,17 +68,21 @@ pub unsafe fn party(mut f: Option<Front>, film: &Mutex<Vec<f32>>, show: &Mutex<S
         // Nothing comes while nothing plays; that is silence too.
         if !v.is_empty() { heard = Instant::now(); }
         else if heard.elapsed() > Duration::from_millis(60) { v.resize((0.03 * HZ) as usize, 0.); heard += Duration::from_millis(30); }
+        view::there(view::STRIP, f.is_some());
         let mut all = ear.hear(&v);
         v.clear();
         if let Some(s) = show.lock().map_err(|_| "show")?.score.as_mut() { all = s.hear(); }
         if !all.is_empty() {
             let film = film.lock().map(|f| f.clone()).unwrap_or_default();
+            let (film, wide) = film.split_at(film.len().min((SIDE * 2 + TOP) * 3));
             let lights = {
                 let mut show = show.lock().map_err(|_| "show")?;
                 ear.range(show.tempo);
-                for h in &all { show.hear(h, step, &film); }
-                show.draw(&film)
+                for h in &all { show.hear(h, step, film); }
+                if let Some(b) = &bar { b.show(&show.bar(wide)); }
+                show.draw(film)
             };
+            view::put(view::STRIP, &lights);
             if let Some(Err(e)) = f.as_mut().map(|f| f.show(&lights)) {
                 if !stay { return Err(e); }
                 eprintln!("front: {e}");

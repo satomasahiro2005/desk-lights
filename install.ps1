@@ -4,8 +4,8 @@
 #   pwsh install.ps1
 #
 # Needs Rust with the Visual Studio C++ tools, and Node.js. ffmpeg for the short films
-# of Spotify, Spicetify for Spotify at all. The keyboard needs firmware/ and the strip
-# needs strip/ on their boards, once; either of them will do.
+# of Spotify, Spicetify for Spotify at all. The keyboard needs firmware/, the strip
+# strip/ and the stage light dmx/ on their boards, once; any of them will do.
 $ErrorActionPreference = "Stop"
 $server = Join-Path $PSScriptRoot "server"
 
